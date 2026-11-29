@@ -19,6 +19,8 @@ export const en: Dict = {
     une_las_tres_masas: 'Ties the three masses together: it is the line of action made into volume.',
   },
   app: {
+    taller: 'Studio',
+    taller_t: 'Paint with oil, watercolor and gouache that mix like pigment',
     atajos: 'Shortcuts',
     atajos_de_teclado: 'Keyboard shortcuts',
     ayuda: 'Help',

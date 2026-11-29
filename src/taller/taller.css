@@ -1,0 +1,183 @@
+/* Hallmark · shape: app screen · scope: app · theme: Masu (project system, PRODUCT.md) · genre: editorial · signature: the paint itself, relief and live water on a full-bleed canvas · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: P, the physics panel is a third chrome region; kept collapsible and quiet so the canvas stays the screen */
+/* Hallmark · dismissed F24 · popovers float over wet paint of any colour; the hairline keeps their edge readable where the shadow vanishes on dark paint */
+
+@font-face { font-family: 'Shippori Mincho'; src: url('../assets/fonts/mincho-500.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Zen Kaku Gothic New'; src: url('../assets/fonts/gothic-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Zen Kaku Gothic New'; src: url('../assets/fonts/gothic-500.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Masu Kanji'; src: url('../assets/fonts/kanji.woff2') format('woff2'); font-weight: 500; font-display: block; }
+
+:root {
+  --serif: 'Shippori Mincho', 'Yu Mincho', Georgia, serif;
+  --sans: 'Zen Kaku Gothic New', 'Yu Gothic', system-ui, sans-serif;
+  --kanji: 'Masu Kanji', 'Shippori Mincho', serif;
+  --rojo: #e3231b;
+  --sobre-rojo: #fffaf2;
+  --amarillo: #ffe600;
+  --sobre-amarillo: #0a0a0a;
+  --fondo: #0a0a0a;
+  --mesa: #1f1e1d;
+  --panel: rgba(20, 20, 19, 0.92);
+  --panel-2: #262524;
+  --tinta: #f2eee5;
+  --tinta-2: #c2bdb1;
+  --tinta-3: #9c978c;
+  --linea: rgba(242, 238, 229, 0.14);
+  --linea-2: rgba(242, 238, 229, 0.32);
+  --lavado: rgba(242, 238, 229, 0.08);
+  --humedad: #1a59e6;
+  --sombra: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --radio: 10px;
+  --radio-chico: 6px;
+  --dur-micro: 120ms;
+  --dur-short: 200ms;
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --t-1: 13px;
+  --t-2: 15px;
+  --t-3: 17px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; overflow-x: clip; overflow-y: clip; }
+body {
+  background: var(--fondo);
+  color: var(--tinta);
+  font-family: var(--sans);
+  font-size: var(--t-2);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  overscroll-behavior: none;
+}
+button, select, input { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+h2 { margin: 0; text-wrap: balance; font-family: var(--sans); font-weight: 500; font-size: var(--t-1); color: var(--tinta-2); }
+ul { list-style: none; margin: 0; padding: 0; }
+:focus-visible { outline: 2px solid var(--amarillo); outline-offset: 2px; transition: none; }
+
+.taller { position: fixed; inset: 0; background: var(--mesa); }
+.lienzo { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; cursor: crosshair; }
+.lienzo.gotero, canvas.gotero { cursor: copy; }
+
+/* Barra superior: como Procreate, el lienzo manda y las herramientas viven a la derecha */
+.barra {
+  position: absolute; top: 0; left: 0; right: 0; height: 52px;
+  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  padding-top: env(safe-area-inset-top);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: var(--panel); border-bottom: 1px solid var(--linea);
+}
+.barra-izq, .barra-der { display: flex; align-items: center; gap: 4px; }
+.sello { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 4px; color: var(--tinta); text-decoration: none; font-family: var(--serif); font-weight: 500; font-size: var(--t-3); border-radius: var(--radio-chico); }
+.sello span:first-child { display: grid; place-items: center; width: 30px; height: 30px; background: var(--rojo); color: var(--sobre-rojo); font-family: var(--kanji); font-size: 18px; border-radius: 4px; }
+.txt { height: 44px; padding: 0 12px; border-radius: var(--radio-chico); color: var(--tinta-2); }
+.herr { display: inline-flex; align-items: center; gap: 8px; height: 44px; min-width: 44px; padding: 0 12px; border-radius: var(--radio-chico); color: var(--tinta-2); }
+.herr[aria-pressed='true'] { color: var(--sobre-amarillo); background: var(--amarillo); }
+.txt[aria-expanded='true'], .txt[aria-pressed='true'] { color: var(--tinta); background: var(--lavado); }
+.muestra { width: 36px; height: 36px; margin-left: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px var(--mesa), 0 0 0 3px var(--linea-2); }
+.muestra[aria-expanded='true'] { box-shadow: 0 0 0 2px var(--mesa), 0 0 0 4px var(--amarillo); }
+
+.ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* Riel izquierdo: tamaño, carga y agua en vertical, deshacer y gotero debajo */
+.riel {
+  position: absolute; left: max(10px, env(safe-area-inset-left)); top: calc(64px + env(safe-area-inset-top));
+  max-height: calc(100% - 76px - env(safe-area-inset-top)); overflow-y: auto;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 12px 4px; background: var(--panel); border-radius: 16px; box-shadow: var(--sombra);
+}
+.vslider { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; color: var(--tinta-3); }
+.vslider span { font-size: 11px; }
+.vslider output { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--tinta-2); min-width: 2.5em; text-align: center; }
+.vslider input { writing-mode: vertical-lr; direction: rtl; width: 32px; height: clamp(90px, 18vh, 150px); margin: 0; accent-color: var(--amarillo); cursor: ns-resize; }
+.vslider.agua input { accent-color: var(--humedad); height: clamp(80px, 13vh, 110px); }
+.redondo { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--tinta-2); }
+.redondo.chico { width: 36px; height: 36px; }
+.redondo[aria-pressed='true'] { background: var(--amarillo); color: var(--sobre-amarillo); }
+.redondo:disabled, .txt:disabled { color: var(--tinta-3); background: none; opacity: 0.5; cursor: not-allowed; }
+
+/* Panel de física: lo que Rebelle tiene y Procreate no */
+.fisica {
+  position: absolute; right: max(12px, env(safe-area-inset-right)); top: 64px; width: 232px;
+  background: var(--panel); border-radius: 16px; box-shadow: var(--sombra);
+}
+.fisica.cerrada { width: auto; }
+.fisica-titulo { width: 100%; height: 44px; padding: 0 16px; text-align: left; font-family: var(--serif); font-size: var(--t-3); color: var(--tinta); }
+.fisica-cuerpo { display: flex; flex-direction: column; gap: 12px; padding: 0 12px 16px; }
+.grupo { display: flex; align-items: center; gap: 12px; }
+.rotulo { font-size: var(--t-1); color: var(--tinta-2); flex: 1; }
+.rosa { display: grid; grid-template-columns: repeat(3, 30px); gap: 2px; }
+.rosa button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 4px; background: var(--lavado); }
+.rosa button[aria-pressed='true'] { background: var(--humedad); }
+.rosa .flecha { width: 12px; height: 2px; background: var(--tinta-2); position: relative; }
+.rosa .flecha::after { content: ''; position: absolute; right: -1px; top: -3px; border: 4px solid transparent; border-left-color: var(--tinta-2); border-right: 0; }
+.rosa .punto { width: 6px; height: 6px; border-radius: 50%; background: var(--tinta-2); }
+.fila { display: flex; gap: 8px; }
+.fila .boton { flex: 1; }
+.boton { height: 40px; padding: 0 16px; border-radius: var(--radio-chico); background: var(--panel-2); border: 1px solid var(--linea); color: var(--tinta); }
+.boton.primario { background: var(--tinta); color: var(--fondo); border-color: var(--tinta); }
+.boton.peligro { color: var(--tinta-2); }
+.interruptor { display: flex; align-items: center; gap: 12px; min-height: 36px; font-size: var(--t-1); color: var(--tinta-2); cursor: pointer; }
+.interruptor input { width: 20px; height: 20px; accent-color: var(--amarillo); margin: 0; }
+.hslider { display: flex; flex-direction: column; gap: 2px; font-size: var(--t-1); color: var(--tinta-2); }
+.hslider input { width: 100%; height: 28px; margin: 0; accent-color: var(--amarillo); }
+
+/* Ventanas emergentes */
+.pop {
+  position: absolute; top: 60px; right: max(10px, env(safe-area-inset-right)); z-index: 5;
+  width: min(360px, calc(100% - 24px)); max-height: calc(100% - 76px); overflow-y: auto;
+  padding: 16px; display: flex; flex-direction: column; gap: 12px;
+  background: var(--panel); border: 1px solid var(--linea-2); border-radius: var(--radio); box-shadow: var(--sombra);
+  -webkit-user-select: none; user-select: none;
+}
+.pop-lienzo { left: max(12px, env(safe-area-inset-left)); right: auto; width: min(320px, calc(100% - 24px)); }
+.pop-medio ul { display: flex; flex-direction: column; gap: 2px; }
+.pop-medio button { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; border-radius: var(--radio-chico); text-align: left; }
+.pop-medio strong { font-weight: 500; font-size: var(--t-2); color: var(--tinta); }
+.pop-medio span { font-size: var(--t-1); color: var(--tinta-3); }
+.pop-medio button[aria-pressed='true'] { background: var(--lavado); box-shadow: inset 3px 0 0 var(--amarillo); }
+.campo { display: flex; flex-direction: column; gap: 4px; font-size: var(--t-1); color: var(--tinta-2); }
+.campo select { height: 40px; padding: 0 12px; border-radius: var(--radio-chico); background: var(--panel-2); border: 1px solid var(--linea); }
+.campo.archivo input { font-size: var(--t-1); }
+
+.sv { position: relative; aspect-ratio: 1; width: 100%; border-radius: var(--radio-chico); overflow: hidden; touch-action: none; }
+.sv canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+.sv .cursor { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; border: 2px solid var(--tinta); box-shadow: 0 0 0 1px var(--fondo); pointer-events: none; }
+.matiz input { accent-color: var(--tinta); }
+.tubos { display: grid; grid-template-columns: repeat(auto-fill, minmax(32px, 1fr)); gap: 8px; }
+.tubos button { width: 100%; aspect-ratio: 1; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px var(--linea-2); }
+.mezcla { display: flex; flex-direction: column; gap: 8px; }
+.mezcla-cab { display: flex; align-items: center; gap: 4px; }
+.mezcla-cab h2 { flex: 1; }
+.mezcla canvas { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radio-chico); touch-action: none; display: block; }
+
+.ventana-ref {
+  position: absolute; left: 0; top: 0; z-index: 4; width: 280px;
+  background: var(--panel); border: 1px solid var(--linea-2); border-radius: var(--radio); box-shadow: var(--sombra); overflow: hidden;
+}
+.ventana-cab { display: flex; align-items: center; justify-content: space-between; height: 40px; padding-left: 12px; font-size: var(--t-1); color: var(--tinta-2); cursor: grab; touch-action: none; }
+.ventana-ref canvas { display: block; width: 100%; }
+
+.fallo { display: grid; place-content: center; gap: 12px; padding: 24px; text-align: center; max-width: 40rem; margin: 0 auto; }
+.fallo .detalle { color: var(--tinta-3); font-size: var(--t-1); }
+.fallo .boton { display: inline-grid; place-items: center; text-decoration: none; justify-self: center; }
+
+@media (hover: hover) {
+  .txt:hover, .herr:not([aria-pressed='true']):hover, .redondo:not([aria-pressed='true']):not(:disabled):hover, .pop-medio button:hover, .boton:hover { background: var(--lavado); }
+  .boton.primario:hover { background: var(--tinta-2); }
+}
+button:active:not(:disabled) { transform: scale(0.97); }
+.herr, .txt, .redondo, .boton, .pop-medio button { transition: background-color var(--dur-micro) var(--ease), color var(--dur-micro) var(--ease), transform var(--dur-micro) var(--ease); }
+
+@media (max-width: 700px) {
+  .herr span { display: none; }
+  .fisica { top: auto; bottom: 10px; }
+  .fisica:not(.cerrada) { width: 210px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .herr, .txt, .redondo, .boton, .pop-medio button { transition: none; }
+  button:active:not(:disabled) { transform: none; }
+}

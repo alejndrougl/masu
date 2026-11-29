@@ -20,3 +20,4 @@ dev/*.md
 # Sistema
 .DS_Store
 Thumbs.db
+dist-taller

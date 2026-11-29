@@ -16,6 +16,7 @@ import { PerspectivaPanel } from './ui/panels-perspectiva';
 import { LuzPanel } from './ui/panels-luz';
 import { PintarPanel } from './ui/panels-pintar';
 import { Stage } from './ui/Stage';
+import { saveReference } from './taller/reference';
 
 import { LOCALES, t as tx } from './i18n';
 const PANELS: Record<Mode, () => React.JSX.Element | null> = {
@@ -94,9 +95,25 @@ function Rail() {
         ))}
         <span className="rail-mark" aria-hidden />
       </ul>
+      <TallerLink />
       <ThemeToggle className="theme" />
       <LangToggle className="theme lang" />
     </nav>
+  );
+}
+
+/** Abre el Taller con la imagen que se está estudiando como referencia. */
+function TallerLink() {
+  const image = useStore((s) => s.image);
+  const open = async () => {
+    if (image) await saveReference(image.blob).catch(() => {});
+    window.location.href = './taller.html';
+  };
+  return (
+    <button type="button" className="theme" title={tx('app.taller_t')} onClick={() => void open()}>
+      <Mark name="pintar" />
+      <span>{tx('app.taller')}</span>
+    </button>
   );
 }
 
@@ -217,6 +234,10 @@ function Empty({ onPick }: { onPick: () => void }) {
         <p>{tx('app.suelta_una_imagen_pintala')}</p>
         <div className="row">
           <Button variant="ink" onClick={onPick}>{tx('app.elegir_imagen')}</Button>
+          <a className="btn btn-line with-mark" href="./taller.html" title={tx('app.taller_t')}>
+            <Mark name="pintar" />
+            <span>{tx('app.taller')}</span>
+          </a>
           <ThemeToggle className="btn btn-line with-mark" />
           <LangToggle className="btn btn-line" />
         </div>
