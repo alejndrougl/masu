@@ -8,6 +8,17 @@ Corre completo en tu computadora: las imágenes no salen de ella y, ya instalado
 
 Doble clic en **`Abrir Masu.bat`**. La primera vez instala todo y baja los modelos (cerca de 1 GB).
 
+## Taller: pintar con mezcla de pigmento real
+
+`taller.html` (botón **Taller**) es una app de pintura que corre sola, en iPad con Apple Pencil o en la computadora, y no necesita los modelos. **Pruébalo:** https://alejndrougl.github.io/masu/ — en el iPad ábrelo en Safari y usa *Compartir → Agregar a inicio* para tenerlo a pantalla completa y sin internet.
+
+- **Los colores se mezclan como pigmento, no como luz.** Kubelka-Munk en 38 longitudes de onda, con los datos de [Spectral.js](https://github.com/rvanwijnen/spectral.js) (MIT): azul y amarillo dan verde, no gris.
+- **Medios con su propia física:** óleo (arrastra lo húmedo, surcos de cerda, seca lento), óleo difuminado, acrílico (cubre y seca en segundos), gouache (mate, se reactiva, escurre con mucha agua), acuarela y tinta aguada (se expanden, granulan, oscurecen el borde), espátula, pincel seco, difuminador, pincel de agua y borrador.
+- **Relieve y luz:** el grosor de la pintura es un relieve iluminado; el óleo húmedo brilla.
+- **Agua que escurre:** inclina el lienzo y el exceso de agua forma chorros; seca o moja toda la hoja.
+- **Pincel sucio:** con "Limpiar el pincel en cada trazo" apagado, el pincel guarda el color que recogió.
+- Paleta para mezclar, tubos, gotero, ventana de referencia y calco, lienzo de lino y algodón, papeles de acuarela y tabla con gesso. Presión e inclinación del Apple Pencil; gestos de Procreate (dos dedos deshacen, tres rehacen, pellizco acerca y gira).
+
 ## Qué hace
 
 | Tecla | Modo | Para qué |
@@ -91,6 +102,8 @@ Las fuentes consultadas están en [FUENTES.md](FUENTES.md).
 | Profundidad de la escena | Depth Anything v2 |
 
 ## Modelos y licencias
+
+El Taller usa los datos espectrales de Spectral.js (MIT, Ronald van Wijnen).
 
 Masu solo usa modelos en tu computadora. Tres de los que descarga `npm run setup` son de terceros y conviene saber sus términos:
 

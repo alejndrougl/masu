@@ -17,6 +17,8 @@ export const es = {
     une_las_tres_masas: 'Une las tres masas: es la línea de acción hecha volumen.',
   },
   app: {
+    taller: 'Taller',
+    taller_t: 'Pintar con óleo, acuarela y gouache que se mezclan como pigmento',
     atajos: 'Atajos',
     atajos_de_teclado: 'Atajos de teclado',
     ayuda: 'Ayuda',

@@ -1,6 +1,31 @@
 /// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
+
+// El Taller se instala en el iPad como app: manifiesto, íconos y service worker van a la raíz de dist.
+const PWA_DIR = 'src/taller/pwa';
+const PWA_TYPES: Record<string, string> = { '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.js': 'text/javascript' };
+function tallerPwa(): Plugin {
+  return {
+    name: 'taller-pwa',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const name = (req.url ?? '').split('?')[0].replace(/^\//, '');
+        if (!name.startsWith('taller') || name === 'taller.html') return next();
+        try {
+          const body = readFileSync(join(PWA_DIR, name));
+          res.setHeader('Content-Type', PWA_TYPES[name.slice(name.lastIndexOf('.'))] ?? 'application/octet-stream');
+          res.end(body);
+        } catch { next(); }
+      });
+    },
+    generateBundle() {
+      for (const f of readdirSync(PWA_DIR)) this.emitFile({ type: 'asset', fileName: f, source: readFileSync(join(PWA_DIR, f)) });
+    },
+  };
+}
 
 // El aislamiento de origen deja a ONNX usar hilos (SharedArrayBuffer).
 const headers = {
@@ -9,12 +34,12 @@ const headers = {
 };
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tallerPwa()],
   worker: { format: 'es' },
   server: { headers },
   preview: { headers },
   // Modelos y motores pesan 300 MB: serve.mjs los toma directo de public/, sin duplicarlos.
-  build: { target: 'esnext', chunkSizeWarningLimit: 4000, copyPublicDir: false },
+  build: { target: 'esnext', chunkSizeWarningLimit: 4000, copyPublicDir: false, rollupOptions: { input: { main: 'index.html', taller: 'taller.html' } } },
   optimizeDeps: { exclude: ['@huggingface/transformers', 'onnxruntime-web', '@mediapipe/tasks-vision'] },
   // Las copias de respaldo traen sus propias pruebas: no se corren.
   test: { exclude: ['**/node_modules/**', 'respaldos/**'], setupFiles: ['src/i18n/test-setup.ts'] },

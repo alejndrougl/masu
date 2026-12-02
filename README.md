@@ -40,6 +40,17 @@
 
 Lines have three weights, like a pencil drawing: faint construction, firm form lines, a weighted contour. Steps 1 to 4 change with the **style** (realistic, anime, cartoon, caricature, concept, painting with the light read from the image), plus exaggeration and simplification sliders. Hands are built from their 21 points (box palm, wedge thumb, tube fingers, knuckle arc). Heads can be built with Loomis, anime, Reilly, Asaro, skull, muscles or measured proportions. There is also a **quick pose** timer (30 s to 10 min) and a **clothing folds** reader.
 
+## Studio: paint with real pigment mixing
+
+`taller.html` (the **Studio** button) is a painting app that runs on its own, on an iPad with Apple Pencil or on a computer, and needs none of the models above. **Try it:** https://alejndrougl.github.io/masu/ — on iPad, open it in Safari and use *Share → Add to Home Screen* to get a full-screen app that works offline.
+
+- **Colors mix like pigment, not like light.** Kubelka-Munk mixing over 38 wavelengths, built on [Spectral.js](https://github.com/rvanwijnen/spectral.js) (MIT): blue and yellow make green, not grey.
+- **Media with their own physics:** oil (drags wet paint, bristle grooves, slow drying), soft oil, acrylic (covers, dries in seconds), gouache (matte, reactivates, runs with lots of water), watercolor and ink wash (spread, granulate, darken their edge), palette knife, dry brush, blender, water brush and eraser.
+- **Relief and light:** paint thickness is a height map lit like a real surface; wet oil shines.
+- **Water that runs:** tilt the canvas and excess water forms runs; dry or wet the whole sheet.
+- **Dirty brush:** with "clean the brush every stroke" off, the brush keeps the color it picked up.
+- Mixing palette, tubes, eyedropper, reference window and tracing underlay, linen, cotton, watercolor papers and gessoed panel. Pressure and tilt from Apple Pencil; Procreate gestures (two fingers to undo, three to redo, pinch to zoom and rotate).
+
 ## Install
 
 You need [Node.js](https://nodejs.org) 20 or newer and about 1.5 GB of disk.
@@ -68,7 +79,7 @@ Masu measures; it does not guess. Still:
 
 ## Models and licenses
 
-Masu's code is under the [MIT license](LICENSE). The models that `npm run setup` downloads are **not** part of this repository and keep their own terms:
+Masu's code is under the [MIT license](LICENSE). The Studio's pigment data comes from Spectral.js (MIT, Ronald van Wijnen). The models that `npm run setup` downloads are **not** part of this repository and keep their own terms:
 
 | Use | Model | License |
 | --- | --- | --- |

@@ -16,6 +16,7 @@
     "@mediapipe/tasks-vision": "^1.2.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "spectral.js": "^3.0.0",
     "zustand": "^5.0.16"
   },
   "devDependencies": {
