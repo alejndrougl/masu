@@ -1,6 +1,6 @@
 // Motor de pintura del Taller (WebGL2). Sin dependencias de React ni de los modelos de Masu.
 import {
-  COPY_FS, DAB_FS, DRY_FS, FILL_FS, FLOW_FS, FULL_VS, PICKUP_FS, QUAD_VS, RENDER_FS, SET_FS, SETTLE_FS, WATER_DAB_FS,
+  COMP_FS, COPY_FS, DAB_FS, DRY_FS, FILL_FS, FLOW_FS, FULL_VS, MERGE_FS, PICKUP_FS, QUAD_VS, RENDER_FS, SET_FS, SETTLE_FS, WATER_DAB_FS,
 } from './shaders';
 import type { Medium } from '../media';
 import type { Paper } from '../papers';
@@ -31,46 +31,90 @@ export interface StrokeSettings {
 }
 
 interface Tex { tex: WebGLTexture; w: number; h: number; fmt: 'f16' | 'rg16' | 'u8' }
-interface UndoEntry { rect: Rect; paint: Tex; surf: Tex }
+
+export interface Layer {
+  id: number;
+  name: string;
+  paint: Tex;
+  surf: Tex;
+  visible: boolean;
+  opacity: number;
+  wetBox: Rect | null;
+  wetUntil: number;
+}
+
+/** Lo que la UI necesita saber de cada capa. */
+export interface LayerInfo { id: number; name: string; visible: boolean; opacity: number; active: boolean }
+
+interface Tile { x: number; y: number; w: number; h: number; paint: Tex; surf: Tex }
+type Hist =
+  | { kind: 'tiles'; layer: Layer; tiles: Tile[] }
+  | { kind: 'add'; layer: Layer; index: number }
+  | { kind: 'remove'; layer: Layer; index: number }
+  | { kind: 'merge'; upper: Layer; index: number; lower: Layer; tiles: Tile[] };
+
+export interface SavedLayer { name: string; visible: boolean; opacity: number; paint: Uint16Array; surf: Uint16Array }
+export interface SavedProject { w: number; h: number; active: number; layers: SavedLayer[] }
 
 const BRUSH = 64;
+const TILE = 128;
 const lin = (c: number) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
 const toLin = (c: Rgb): Rgb => [lin(c[0]), lin(c[1]), lin(c[2])];
+
+// float32 <-> float16, para guardar el proyecto a la mitad de tamaño
+const f32 = new Float32Array(1);
+const u32 = new Uint32Array(f32.buffer);
+function toHalf(v: number) {
+  f32[0] = v;
+  const x = u32[0];
+  const sign = (x >>> 16) & 0x8000;
+  let e = ((x >>> 23) & 0xff) - 127 + 15;
+  const m = x & 0x7fffff;
+  if (e <= 0) return sign;
+  if (e >= 31) return sign | 0x7bff;
+  return sign | (e << 10) | (m >>> 13);
+}
 
 export class PaintEngine {
   readonly gl: WebGL2RenderingContext;
   readonly w: number;
   readonly h: number;
+  readonly maxLayers: number;
   private progs = new Map<string, { p: WebGLProgram; u: Map<string, WebGLUniformLocation | null> }>();
   private fbos = new Map<string, WebGLFramebuffer>();
   private vao: WebGLVertexArrayObject;
-  paintA!: Tex; paintB!: Tex; surfA!: Tex; surfB!: Tex;
+  layers: Layer[] = [];
+  active = 0;
+  paintB!: Tex; surfB!: Tex;
   waterA!: Tex; waterB!: Tex; wpigA!: Tex; wpigB!: Tex;
-  prevPaint!: Tex; prevSurf!: Tex;
+  below!: Tex; above!: Tex; aboveH!: Tex;
   brushA!: Tex; brushB!: Tex;
   paper!: Tex;
   ref: Tex | null = null;
   paperScale = 1024;
   paperColor: Rgb = [246, 243, 236];
-  private undo: UndoEntry[] = [];
-  private redo: UndoEntry[] = [];
-  private undoBytes = 0;
-  private strokeBox: Rect | null = null;
+  private undo: Hist[] = [];
+  private redo: Hist[] = [];
+  private strokeTiles: Map<string, Tile> | null = null;
   private waterBox: Rect | null = null;
-  private wetBox: Rect | null = null;
+  private waterLayer: Layer | null = null;
   private waterFrames = 0;
-  private wetUntil = 0;
   private stroke: StrokeSettings | null = null;
   private seed = 0;
+  private layerSeq = 1;
+  private compDirty = true;
   /** inclinación del lienzo para que el agua escurra: vector en píxeles por paso */
   gravity: [number, number] = [0, 0];
   view = { x: 0, y: 0, scale: 1, rot: 0 };
   light = { azimuth: -2.3, elevation: 0.75 };
   relief = 1;
   showWet = false;
-  refAlpha = 0;
+  private _refAlpha = 0;
   dirty = true;
-  /** se llama cuando cambia lo que se puede deshacer */
+  /** hubo cambios desde el último guardado */
+  changed = false;
+  layerName = (n: number) => `Capa ${n}`;
+  /** se llama cuando cambia lo que se puede deshacer o la lista de capas */
   onHistory: (() => void) | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement, w: number, h: number) {
@@ -80,16 +124,25 @@ export class PaintEngine {
     this.gl = gl;
     this.w = w;
     this.h = h;
+    // una capa ocupa dos texturas de media precisión; se deja lugar para el resto del motor
+    this.maxLayers = Math.max(3, Math.min(16, Math.floor(480e6 / (w * h * 16))));
     this.vao = gl.createVertexArray()!;
     const f16 = () => this.tex(w, h, 'f16');
-    this.paintA = f16(); this.paintB = f16(); this.surfA = f16(); this.surfB = f16();
+    this.paintB = f16(); this.surfB = f16();
     this.waterA = this.tex(w, h, 'rg16'); this.waterB = this.tex(w, h, 'rg16');
     this.wpigA = f16(); this.wpigB = f16();
-    this.prevPaint = f16(); this.prevSurf = f16();
+    this.below = f16(); this.above = f16(); this.aboveH = this.tex(w, h, 'rg16');
     this.brushA = this.tex(BRUSH, BRUSH, 'f16'); this.brushB = this.tex(BRUSH, BRUSH, 'f16');
     this.paper = this.tex(4, 4, 'u8', true);
+    this.layers = [this.newLayer()];
     this.fitView();
   }
+
+  /** Capa activa (compatibilidad con las pruebas). */
+  get paintA() { return this.layers[this.active].paint; }
+  get surfA() { return this.layers[this.active].surf; }
+  get refAlpha() { return this._refAlpha; }
+  set refAlpha(v: number) { if (v !== this._refAlpha) { this._refAlpha = v; this.compDirty = true; this.dirty = true; } }
 
   // ---------- recursos ----------
   private tex(w: number, h: number, fmt: Tex['fmt'], repeat = false, data: ArrayBufferView | null = null): Tex {
@@ -141,11 +194,17 @@ export class PaintEngine {
     this.prog('dab', QUAD_VS, DAB_FS); this.prog('pickup', FULL_VS, PICKUP_FS); this.prog('fill', FULL_VS, FILL_FS);
     this.prog('wdab', QUAD_VS, WATER_DAB_FS); this.prog('flow', QUAD_VS, FLOW_FS); this.prog('settle', QUAD_VS, SETTLE_FS);
     this.prog('dry', QUAD_VS, DRY_FS); this.prog('copy', QUAD_VS, COPY_FS); this.prog('set', QUAD_VS, SET_FS);
-    this.prog('render', FULL_VS, RENDER_FS);
+    this.prog('comp', QUAD_VS, COMP_FS); this.prog('merge', QUAD_VS, MERGE_FS); this.prog('render', FULL_VS, RENDER_FS);
   }
 
+  private nextId = 1;
+  private idOf(t: Tex) {
+    const o = t.tex as unknown as { __id?: number };
+    if (o.__id === undefined) o.__id = this.nextId++;
+    return o.__id;
+  }
   private fbo(targets: Tex[]) {
-    const key = targets.map((t) => (t.tex as unknown as { __id?: number }).__id ?? this.texId(t)).join(',');
+    const key = targets.map((t) => this.idOf(t)).join(',');
     let f = this.fbos.get(key);
     if (f) return f;
     const gl = this.gl;
@@ -156,8 +215,6 @@ export class PaintEngine {
     this.fbos.set(key, f);
     return f;
   }
-  private nextId = 1;
-  private texId(t: Tex) { const o = t.tex as unknown as { __id?: number }; o.__id = this.nextId++; return o.__id; }
 
   private run(name: string, vs: string, fs: string, targets: Tex[] | null, uniforms: Record<string, number | number[] | Tex>, rect?: Rect) {
     const gl = this.gl;
@@ -192,13 +249,21 @@ export class PaintEngine {
 
   /** Copia una región entre texturas del mismo formato. */
   private blit(src: Tex, dst: Tex, r: Rect, dx = r.x, dy = r.y) {
+    if (src === dst) return;
     const gl = this.gl;
-    if (this.fbo([src]) === this.fbo([dst])) { if (import.meta.env.DEV) console.warn('BLIT-MISMO ' + (src === dst) + ' ' + String(new Error().stack).replace(/\s+/g, ' ').slice(0, 400)); return; }
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.fbo([src]));
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.fbo([dst]));
+    // crear un framebuffer nuevo lo enlaza a ambos lados: se piden los dos antes de enlazar
+    const read = this.fbo([src]);
+    const draw = this.fbo([dst]);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
     gl.blitFramebuffer(r.x, r.y, r.x + r.w, r.y + r.h, dx, dy, dx + r.w, dy + r.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+  }
+
+  private zero(t: Tex, scratch: Tex, r: Rect) {
+    this.run('set', QUAD_VS, SET_FS, [scratch], { uSrc: t, uMul: [0, 0, 0, 0], uAdd: [0, 0, 0, 0] }, r);
+    this.blit(scratch, t, r);
   }
 
   private clip(r: Rect): Rect | null {
@@ -211,6 +276,194 @@ export class PaintEngine {
     const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
     return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
   }
+  private get all(): Rect { return { x: 0, y: 0, w: this.w, h: this.h }; }
+
+  // ---------- capas ----------
+  private newLayer(name?: string): Layer {
+    const n = this.layerSeq++;
+    return { id: n, name: name ?? this.layerName(n), paint: this.tex(this.w, this.h, 'f16'), surf: this.tex(this.w, this.h, 'f16'), visible: true, opacity: 1, wetBox: null, wetUntil: 0 };
+  }
+  private freeLayer(l: Layer) { this.free(l.paint); this.free(l.surf); }
+
+  layerList(): LayerInfo[] {
+    return this.layers.map((l, i) => ({ id: l.id, name: l.name, visible: l.visible, opacity: l.opacity, active: i === this.active })).reverse();
+  }
+  private touched() { this.compDirty = true; this.dirty = true; this.changed = true; this.onHistory?.(); }
+
+  setActive(id: number) {
+    const i = this.layers.findIndex((l) => l.id === id);
+    if (i >= 0 && i !== this.active) { this.active = i; this.compDirty = true; this.dirty = true; this.onHistory?.(); }
+  }
+  setLayerProps(id: number, p: { visible?: boolean; opacity?: number; name?: string }) {
+    const l = this.layers.find((x) => x.id === id);
+    if (!l) return;
+    Object.assign(l, p);
+    this.touched();
+  }
+  addLayer() {
+    if (this.layers.length >= this.maxLayers) return false;
+    const l = this.newLayer();
+    const index = this.active + 1;
+    this.layers.splice(index, 0, l);
+    this.active = index;
+    this.record({ kind: 'add', layer: l, index });
+    this.touched();
+    return true;
+  }
+  duplicateLayer() {
+    if (this.layers.length >= this.maxLayers) return false;
+    const src = this.layers[this.active];
+    const l = this.newLayer(`${src.name} +`);
+    l.opacity = src.opacity;
+    this.blit(src.paint, l.paint, this.all);
+    this.blit(src.surf, l.surf, this.all);
+    const index = this.active + 1;
+    this.layers.splice(index, 0, l);
+    this.active = index;
+    this.record({ kind: 'add', layer: l, index });
+    this.touched();
+    return true;
+  }
+  removeLayer() {
+    if (this.layers.length <= 1) return;
+    const index = this.active;
+    const [l] = this.layers.splice(index, 1);
+    if (this.waterLayer === l) this.dropWater();
+    this.active = Math.max(0, index - 1);
+    this.record({ kind: 'remove', layer: l, index });
+    this.touched();
+  }
+  moveLayer(dir: 1 | -1) {
+    const i = this.active, j = i + dir;
+    if (j < 0 || j >= this.layers.length) return;
+    [this.layers[i], this.layers[j]] = [this.layers[j], this.layers[i]];
+    this.active = j;
+    this.touched();
+  }
+  mergeDown() {
+    const i = this.active;
+    if (i === 0) return;
+    const upper = this.layers[i], lower = this.layers[i - 1];
+    const tiles = this.snapshot(lower, this.all);
+    this.run('merge', QUAD_VS, MERGE_FS, [this.paintB, this.surfB], {
+      uLowP: lower.paint, uLowS: lower.surf, uUpP: upper.paint, uUpS: upper.surf, uLowOp: lower.visible ? lower.opacity : 0, uUpOp: upper.visible ? upper.opacity : 0,
+    }, this.all);
+    this.blit(this.paintB, lower.paint, this.all);
+    this.blit(this.surfB, lower.surf, this.all);
+    lower.opacity = 1;
+    lower.visible = true;
+    this.layers.splice(i, 1);
+    if (this.waterLayer === upper) this.waterLayer = lower;
+    this.active = i - 1;
+    this.record({ kind: 'merge', upper, index: i, lower, tiles });
+    this.touched();
+  }
+
+  /** Recalcula la caché de capas de abajo y de arriba. */
+  private compose() {
+    const base = { uPaper: this.paper, uRef: this.ref ?? this.paper, uPaperColor: toLin(this.paperColor), uPaperScale: this.paperScale, uRefAlpha: this.ref ? this._refAlpha : 0 };
+    // abajo: papel + capas visibles bajo la activa; ping-pong entre below y paintB (surfB recibe la salida que no se usa)
+    const below = this.layers.slice(0, this.active).filter((l) => l.visible);
+    const chain: (Layer | null)[] = below.length ? below : [null];
+    let src: Tex = this.paintB, dst: Tex = this.below;
+    chain.forEach((l, k) => {
+      this.run('comp', QUAD_VS, COMP_FS, [dst, this.surfB], {
+        ...base, uAcc: src, uAccH: this.aboveH, uPaint: l?.paint ?? this.paper, uSurf: l?.surf ?? this.paper, uFirst: k === 0 ? 1 : 0, uOpacity: l ? l.opacity : 0, uMode: 0,
+      }, this.all);
+      [src, dst] = [dst, src];
+    });
+    if (src !== this.below) this.blit(src, this.below, this.all);
+    // arriba: capas visibles sobre la activa, mezcladas entre sí; ping-pong entre above/surfB y aboveH/waterB
+    const up = this.layers.slice(this.active + 1).filter((l) => l.visible);
+    if (!up.length) {
+      this.run('set', QUAD_VS, SET_FS, [this.above], { uSrc: this.paintB, uMul: [0, 0, 0, 0], uAdd: [0, 0, 0, 0] }, this.all);
+      this.run('set', QUAD_VS, SET_FS, [this.aboveH], { uSrc: this.waterB, uMul: [0, 0, 0, 0], uAdd: [0, 0, 0, 0] }, this.all);
+    } else {
+      let cs: Tex = this.surfB, hs: Tex = this.waterB, cd: Tex = this.above, hd: Tex = this.aboveH;
+      up.forEach((l, k) => {
+        this.run('comp', QUAD_VS, COMP_FS, [cd, hd], { ...base, uAcc: cs, uAccH: hs, uPaint: l.paint, uSurf: l.surf, uFirst: k === 0 ? 1 : 0, uOpacity: l.opacity, uMode: 1 }, this.all);
+        [cs, cd] = [cd, cs];
+        [hs, hd] = [hd, hs];
+      });
+      if (cs !== this.above) { this.blit(cs, this.above, this.all); this.blit(hs, this.aboveH, this.all); }
+    }
+    this.compDirty = false;
+  }
+
+  // ---------- historial ----------
+  /** Guarda (una vez por trazo) los mosaicos de la capa que se van a tocar. */
+  private snapshot(layer: Layer, r: Rect, into?: Map<string, Tile>): Tile[] {
+    const out: Tile[] = [];
+    for (let ty = Math.floor(r.y / TILE); ty * TILE < r.y + r.h; ty++) {
+      for (let tx = Math.floor(r.x / TILE); tx * TILE < r.x + r.w; tx++) {
+        const key = `${tx},${ty}`;
+        if (into?.has(key)) continue;
+        const x = tx * TILE, y = ty * TILE, w = Math.min(TILE, this.w - x), h = Math.min(TILE, this.h - y);
+        if (w <= 0 || h <= 0) continue;
+        const t: Tile = { x, y, w, h, paint: this.tex(w, h, 'f16'), surf: this.tex(w, h, 'f16') };
+        this.blit(layer.paint, t.paint, { x, y, w, h }, 0, 0);
+        this.blit(layer.surf, t.surf, { x, y, w, h }, 0, 0);
+        into?.set(key, t);
+        out.push(t);
+      }
+    }
+    return out;
+  }
+  /** Intercambia los mosaicos guardados con lo que hay en la capa; devuelve lo que había. */
+  private swapTiles(layer: Layer, tiles: Tile[]): Tile[] {
+    return tiles.map((t) => {
+      const back: Tile = { ...t, paint: this.tex(t.w, t.h, 'f16'), surf: this.tex(t.w, t.h, 'f16') };
+      const r = { x: t.x, y: t.y, w: t.w, h: t.h };
+      this.blit(layer.paint, back.paint, r, 0, 0);
+      this.blit(layer.surf, back.surf, r, 0, 0);
+      const src = { x: 0, y: 0, w: t.w, h: t.h };
+      this.blit(t.paint, layer.paint, src, t.x, t.y);
+      this.blit(t.surf, layer.surf, src, t.x, t.y);
+      this.free(t.paint); this.free(t.surf);
+      if (this.waterLayer === layer) { this.zero(this.waterA, this.waterB, r); this.zero(this.wpigA, this.wpigB, r); }
+      return back;
+    });
+  }
+  private bytes(e: Hist) {
+    const tb = (ts: Tile[]) => ts.reduce((s, t) => s + t.w * t.h * 16, 0);
+    if (e.kind === 'tiles') return tb(e.tiles);
+    if (e.kind === 'merge') return tb(e.tiles) + this.w * this.h * 16;
+    return this.w * this.h * 16;
+  }
+  /** Libera lo que guarda una entrada que se sale del historial. */
+  private drop(e: Hist, fromUndo: boolean) {
+    const ft = (ts: Tile[]) => ts.forEach((t) => { this.free(t.paint); this.free(t.surf); });
+    if (e.kind === 'tiles') ft(e.tiles);
+    else if (e.kind === 'merge') { ft(e.tiles); if (fromUndo) this.freeLayer(e.upper); }
+    else if (e.kind === 'remove' && fromUndo) this.freeLayer(e.layer);
+    else if (e.kind === 'add' && !fromUndo) this.freeLayer(e.layer);
+  }
+  private record(e: Hist) {
+    for (const r of this.redo) this.drop(r, false);
+    this.redo = [];
+    this.undo.push(e);
+    let total = this.undo.reduce((s, x) => s + this.bytes(x), 0);
+    while ((total > 200e6 || this.undo.length > 60) && this.undo.length > 1) {
+      const old = this.undo.shift()!;
+      total -= this.bytes(old);
+      this.drop(old, true);
+    }
+  }
+  private apply(e: Hist, undo: boolean): Hist {
+    if (e.kind === 'tiles') return { ...e, tiles: this.swapTiles(e.layer, e.tiles) };
+    const insert = (l: Layer, i: number) => { this.layers.splice(i, 0, l); this.active = i; };
+    const remove = (l: Layer) => { const i = this.layers.indexOf(l); if (i >= 0) this.layers.splice(i, 1); this.active = Math.max(0, Math.min(this.layers.length - 1, i - 1)); };
+    if (e.kind === 'add') { if (undo) remove(e.layer); else insert(e.layer, e.index); return e; }
+    if (e.kind === 'remove') { if (undo) insert(e.layer, e.index); else remove(e.layer); return e; }
+    // combinar: deshacer restaura la de abajo y vuelve a poner la de arriba
+    const tiles = this.swapTiles(e.lower, e.tiles);
+    if (undo) insert(e.upper, e.index); else { remove(e.upper); this.active = this.layers.indexOf(e.lower); }
+    return { ...e, tiles };
+  }
+  canUndo() { return this.undo.length > 0; }
+  canRedo() { return this.redo.length > 0; }
+  undoStep() { const e = this.undo.pop(); if (!e) return; this.redo.push(this.apply(e, true)); this.touched(); }
+  redoStep() { const e = this.redo.pop(); if (!e) return; this.undo.push(this.apply(e, false)); this.touched(); }
 
   // ---------- papel y referencia ----------
   setPaper(p: Paper) {
@@ -223,12 +476,15 @@ export class PaintEngine {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     this.paperScale = p.size * p.scale;
     this.paperColor = p.color;
+    this.compDirty = true;
     this.dirty = true;
   }
 
   setReference(img: TexImageSource | null) {
     if (this.ref) { this.free(this.ref); this.ref = null; }
-    if (!img) { this.dirty = true; return; }
+    this.compDirty = true;
+    this.dirty = true;
+    if (!img) return;
     const c = document.createElement('canvas');
     c.width = this.w; c.height = this.h;
     const x = c.getContext('2d')!;
@@ -239,14 +495,13 @@ export class PaintEngine {
     this.ref = this.tex(this.w, this.h, 'u8');
     gl.bindTexture(gl.TEXTURE_2D, this.ref.tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c);
-    this.dirty = true;
   }
 
   // ---------- trazos ----------
   beginStroke(s: StrokeSettings) {
     this.stroke = s;
     this.seed = Math.random();
-    this.strokeBox = null;
+    this.strokeTiles = new Map();
     const m = s.medium;
     const color = toLin(s.color);
     this.run('fill', FULL_VS, FILL_FS, [this.brushB], { uBrush: this.brushA, uColor: color, uLoad: m.charge > 0 ? s.load * m.charge : 0, uClean: s.clean || m.charge === 0 ? 1 : 0, uKeepDirt: 0.35 });
@@ -257,6 +512,8 @@ export class PaintEngine {
   dab(d: Dab) {
     const s = this.stroke;
     if (!s) return;
+    const layer = this.layers[this.active];
+    if (!layer.visible) return;
     const m = s.medium;
     const tiltGrow = 1 + d.tilt * m.tiltSpread;
     const radius = Math.max(0.6, s.size * (m.minSize + (1 - m.minSize) * d.pressure ** m.sizeCurve) * tiltGrow);
@@ -266,6 +523,7 @@ export class PaintEngine {
     const reach = radius * Math.max(aspect, 1) + 2;
     const rect = this.clip({ x: d.x - reach, y: d.y - reach, w: reach * 2, h: reach * 2 });
     if (!rect) return;
+    this.snapshot(layer, rect, this.strokeTiles!);
     const press = m.flowCurve === 0 ? 1 : d.pressure ** m.flowCurve;
     const common = {
       uCenter: [d.x, d.y], uRadius: radius, uAspect: aspect, uAxis: axis, uPress: press, uHard: m.hardness,
@@ -274,12 +532,15 @@ export class PaintEngine {
     const water = m.water + s.water * m.waterFromSlider;
     if (m.paints) {
       this.run('dab', QUAD_VS, DAB_FS, [this.paintB, this.surfB], {
-        ...common, uPaint: this.paintA, uSurf: this.surfA, uBrush: this.brushA, uPaper: this.paper, uPaperScale: this.paperScale,
+        ...common, uPaint: layer.paint, uSurf: layer.surf, uBrush: this.brushA, uPaper: this.paper, uPaperScale: this.paperScale,
         uFlow: m.flow * (1 - s.water * m.waterThins), uCover: m.cover * (1 - s.water * m.waterThins * 0.7), uImpasto: m.impasto * (1 - s.water * 0.8),
         uWet: m.wet, uDryRate: m.dryRate, uOil: m.oil, uKnife: m.knife, uDryBrush: m.dryBrush, uErase: m.erase ? 1 : 0,
       }, rect);
     }
     if (water > 0.001 || m.lift > 0) {
+      // el agua pertenece a una capa: si se pinta con agua en otra, la anterior se asienta primero
+      if (this.waterLayer && this.waterLayer !== layer) this.settleAll();
+      this.waterLayer = layer;
       this.run('wdab', QUAD_VS, WATER_DAB_FS, [this.waterB, this.wpigB], {
         ...common, uWater: this.waterA, uWPig: this.wpigA, uBrush: this.brushA, uWaterAmt: water * m.spacing * 1.8, uPigment: m.pigment * (m.paints ? 0.6 : 1) * m.spacing * 4, uLift: m.lift,
       }, rect);
@@ -288,79 +549,36 @@ export class PaintEngine {
       this.waterBox = this.union(this.waterBox, rect);
       this.waterFrames = Math.max(this.waterFrames, 900);
     }
-    if (m.charge >= 0) {
-      this.run('pickup', FULL_VS, PICKUP_FS, [this.brushB], {
-        ...common, uPaint: this.paintA, uSurf: this.surfA, uBrush: this.brushA, uSize: [this.w, this.h],
-        uPickup: m.pickup, uRewet: m.rewet, uDeplete: m.deplete,
-      });
-      [this.brushA, this.brushB] = [this.brushB, this.brushA];
-    }
+    this.run('pickup', FULL_VS, PICKUP_FS, [this.brushB], {
+      ...common, uPaint: layer.paint, uSurf: layer.surf, uBrush: this.brushA, uSize: [this.w, this.h],
+      uPickup: m.pickup, uRewet: m.rewet, uDeplete: m.deplete,
+    });
+    [this.brushA, this.brushB] = [this.brushB, this.brushA];
     if (m.paints) {
-      this.blit(this.paintB, this.paintA, rect);
-      this.blit(this.surfB, this.surfA, rect);
-      if (m.dryRate > 0) { this.wetBox = this.union(this.wetBox, rect); this.wetUntil = Math.max(this.wetUntil, performance.now() + 1500 / m.dryRate); }
+      this.blit(this.paintB, layer.paint, rect);
+      this.blit(this.surfB, layer.surf, rect);
+      if (m.dryRate > 0) { layer.wetBox = this.union(layer.wetBox, rect); layer.wetUntil = Math.max(layer.wetUntil, performance.now() + 1500 / m.dryRate); }
     }
-    if (m.erase) {
-      this.run('set', QUAD_VS, SET_FS, [this.waterB], { uSrc: this.waterA, uMul: [0, 0, 0, 0], uAdd: [0, 0, 0, 0] }, rect);
-      this.blit(this.waterB, this.waterA, rect);
-    }
-    this.strokeBox = this.union(this.strokeBox, rect);
+    if (m.erase && this.waterLayer === layer) { this.zero(this.waterA, this.waterB, rect); this.zero(this.wpigA, this.wpigB, rect); }
     this.dirty = true;
+    this.changed = true;
   }
 
   endStroke() {
     this.stroke = null;
-    const box = this.strokeBox && this.clip(this.strokeBox);
-    this.strokeBox = null;
-    if (!box) return;
-    const e: UndoEntry = { rect: box, paint: this.tex(box.w, box.h, 'f16'), surf: this.tex(box.w, box.h, 'f16') };
-    this.blit(this.prevPaint, e.paint, box, 0, 0);
-    this.blit(this.prevSurf, e.surf, box, 0, 0);
-    this.blit(this.paintA, this.prevPaint, box);
-    this.blit(this.surfA, this.prevSurf, box);
-    this.pushUndo(e);
-    for (const r of this.redo) this.freeEntry(r);
-    this.redo = [];
+    const tiles = this.strokeTiles ? [...this.strokeTiles.values()] : [];
+    this.strokeTiles = null;
+    if (!tiles.length) return;
+    this.record({ kind: 'tiles', layer: this.layers[this.active], tiles });
     this.onHistory?.();
   }
-
-  private entryBytes(e: UndoEntry) { return e.rect.w * e.rect.h * 16; }
-  private freeEntry(e: UndoEntry) { this.free(e.paint); this.free(e.surf); }
-  private pushUndo(e: UndoEntry) {
-    this.undo.push(e);
-    this.undoBytes += this.entryBytes(e);
-    while ((this.undoBytes > 160e6 || this.undo.length > 60) && this.undo.length > 1) {
-      const old = this.undo.shift()!;
-      this.undoBytes -= this.entryBytes(old);
-      this.freeEntry(old);
-    }
-  }
-
-  private swapRegion(e: UndoEntry): UndoEntry {
-    const r = e.rect;
-    const back: UndoEntry = { rect: r, paint: this.tex(r.w, r.h, 'f16'), surf: this.tex(r.w, r.h, 'f16') };
-    this.blit(this.paintA, back.paint, r, 0, 0);
-    this.blit(this.surfA, back.surf, r, 0, 0);
-    const src = { x: 0, y: 0, w: r.w, h: r.h };
-    for (const [from, to] of [[e.paint, this.paintA], [e.paint, this.prevPaint], [e.surf, this.surfA], [e.surf, this.prevSurf]] as const) this.blit(from, to, src, r.x, r.y);
-    for (const t of [this.waterA, this.wpigA]) this.run('set', QUAD_VS, SET_FS, [t === this.waterA ? this.waterB : this.wpigB], { uSrc: t, uMul: [0, 0, 0, 0], uAdd: [0, 0, 0, 0] }, r);
-    this.blit(this.waterB, this.waterA, r);
-    this.blit(this.wpigB, this.wpigA, r);
-    this.freeEntry(e);
-    this.dirty = true;
-    return back;
-  }
-
-  canUndo() { return this.undo.length > 0; }
-  canRedo() { return this.redo.length > 0; }
-  undoStep() { const e = this.undo.pop(); if (!e) return; this.undoBytes -= this.entryBytes(e); this.redo.push(this.swapRegion(e)); this.onHistory?.(); }
-  redoStep() { const e = this.redo.pop(); if (!e) return; this.pushUndo(this.swapRegion(e)); this.onHistory?.(); }
 
   // ---------- agua y secado ----------
   /** Un paso de simulación; devuelve si sigue habiendo agua corriendo. */
   step(dt: number, opts: { evap: number; settle: number; granulation: number; edgeDark: number; flow: number }) {
     let busy = false;
-    if (this.waterBox && this.waterFrames > 0) {
+    const wl = this.waterLayer;
+    if (this.waterBox && this.waterFrames > 0 && wl) {
       const iters = 2;
       for (let i = 0; i < iters; i++) {
         const wb: Rect = this.waterBox!;
@@ -371,67 +589,118 @@ export class PaintEngine {
         }, box);
         const final = this.waterFrames <= 1 ? 1 : 0;
         this.run('settle', QUAD_VS, SETTLE_FS, [this.waterA, this.wpigA, this.paintB, this.surfB], {
-          uWater: this.waterB, uWPig: this.wpigB, uPaint: this.paintA, uSurf: this.surfA, uPaper: this.paper, uPaperScale: this.paperScale,
-          uEvap: final ? 10 : opts.evap, uSettle: opts.settle, uGranulation: opts.granulation, uEdgeDark: opts.edgeDark, uPaperDry: 0.004,
+          uWater: this.waterB, uWPig: this.wpigB, uPaint: wl.paint, uSurf: wl.surf, uPaper: this.paper, uPaperScale: this.paperScale,
+          uEvap: final ? 10 : opts.evap, uSettle: final ? 1 : opts.settle, uGranulation: opts.granulation, uEdgeDark: opts.edgeDark, uPaperDry: 0.004,
         }, box);
-        this.blit(this.paintB, this.paintA, box);
-        this.blit(this.surfB, this.surfA, box);
+        this.blit(this.paintB, wl.paint, box);
+        this.blit(this.surfB, wl.surf, box);
         this.waterFrames--;
-        if (this.waterFrames <= 0) {
-          this.blit(this.paintA, this.prevPaint, box);
-          this.blit(this.surfA, this.prevSurf, box);
-          this.waterBox = null;
-          break;
-        }
+        if (this.waterFrames <= 0) { this.waterBox = null; break; }
       }
+      if (wl !== this.layers[this.active]) this.compDirty = true;
       busy = true;
       this.dirty = true;
     }
-    if (this.wetBox && performance.now() > this.wetUntil) this.wetBox = null;
-    if (this.wetBox) {
-      const box = this.clip(this.wetBox)!;
-      this.run('dry', QUAD_VS, DRY_FS, [this.surfB], { uSurf: this.surfA, uDt: dt, uSpeed: 1 }, box);
-      this.blit(this.surfB, this.surfA, box);
-      this.blit(this.surfA, this.prevSurf, box);
+    for (const l of this.layers) {
+      if (l.wetBox && performance.now() > l.wetUntil) l.wetBox = null;
+      if (!l.wetBox) continue;
+      const box = this.clip(l.wetBox)!;
+      this.run('dry', QUAD_VS, DRY_FS, [this.surfB], { uSurf: l.surf, uDt: dt, uSpeed: 1 }, box);
+      this.blit(this.surfB, l.surf, box);
       this.dirty = true;
     }
     return busy;
   }
 
+  private settleAll() {
+    if (this.waterBox && this.waterLayer) { this.waterFrames = 1; this.step(0, { evap: 10, settle: 1, granulation: 0, edgeDark: 0, flow: 0 }); }
+  }
+  private dropWater() {
+    this.zero(this.waterA, this.waterB, this.all);
+    this.zero(this.wpigA, this.wpigB, this.all);
+    this.waterBox = null;
+    this.waterLayer = null;
+    this.waterFrames = 0;
+  }
+
   /** Lo que haría un secador: todo seco, el pigmento del agua se queda en el papel. */
   dryAll() {
-    if (this.waterBox) { this.waterFrames = 1; this.step(0, { evap: 10, settle: 1, granulation: 0, edgeDark: 0, flow: 0 }); }
-    const all = { x: 0, y: 0, w: this.w, h: this.h };
-    this.run('set', QUAD_VS, SET_FS, [this.surfB], { uSrc: this.surfA, uMul: [1, 0, 1, 1], uAdd: [0, 0, 0, 0] }, all);
-    this.blit(this.surfB, this.surfA, all);
-    this.blit(this.surfA, this.prevSurf, all);
-    this.wetBox = null;
+    this.settleAll();
+    for (const l of this.layers) {
+      this.run('set', QUAD_VS, SET_FS, [this.surfB], { uSrc: l.surf, uMul: [1, 0, 1, 1], uAdd: [0, 0, 0, 0] }, this.all);
+      this.blit(this.surfB, l.surf, this.all);
+      l.wetBox = null;
+    }
+    this.compDirty = true;
     this.dirty = true;
   }
 
-  /** Moja todo el papel (para acuarela húmedo sobre húmedo). */
+  /** Moja todo el papel (para acuarela húmedo sobre húmedo) en la capa activa. */
   wetAll(amount = 0.25) {
-    const all = { x: 0, y: 0, w: this.w, h: this.h };
-    this.run('set', QUAD_VS, SET_FS, [this.waterB], { uSrc: this.waterA, uMul: [1, 1, 1, 1], uAdd: [amount, 1, 0, 0] }, all);
-    this.blit(this.waterB, this.waterA, all);
-    this.waterBox = all;
+    const layer = this.layers[this.active];
+    if (this.waterLayer && this.waterLayer !== layer) this.settleAll();
+    this.waterLayer = layer;
+    this.run('set', QUAD_VS, SET_FS, [this.waterB], { uSrc: this.waterA, uMul: [1, 1, 1, 1], uAdd: [amount, 1, 0, 0] }, this.all);
+    this.blit(this.waterB, this.waterA, this.all);
+    this.waterBox = this.all;
     this.waterFrames = Math.max(this.waterFrames, 1200);
     this.dirty = true;
   }
 
+  private clearHistory() {
+    for (const e of this.undo) this.drop(e, true);
+    for (const e of this.redo) this.drop(e, false);
+    this.undo = []; this.redo = [];
+  }
+
   clearAll() {
-    const all = { x: 0, y: 0, w: this.w, h: this.h };
-    for (const [src, dst] of [[this.paintA, this.paintB], [this.surfA, this.surfB], [this.waterA, this.waterB], [this.wpigA, this.wpigB]] as const) {
-      this.run('set', QUAD_VS, SET_FS, [dst], { uSrc: src, uMul: [0, 0, 0, 0], uAdd: [0, 0, 0, 0] }, all);
-      this.blit(dst, src, all);
-    }
-    this.blit(this.paintA, this.prevPaint, all);
-    this.blit(this.surfA, this.prevSurf, all);
-    this.waterBox = null; this.wetBox = null;
-    for (const e of [...this.undo, ...this.redo]) this.freeEntry(e);
-    this.undo = []; this.redo = []; this.undoBytes = 0;
-    this.onHistory?.();
-    this.dirty = true;
+    this.clearHistory();
+    this.dropWater();
+    for (const l of this.layers) this.freeLayer(l);
+    this.layerSeq = 1;
+    this.layers = [this.newLayer()];
+    this.active = 0;
+    this.touched();
+  }
+
+  // ---------- proyecto ----------
+  private readHalf(t: Tex): Uint16Array {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo([t]));
+    const f = new Float32Array(this.w * this.h * 4);
+    gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.FLOAT, f);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const out = new Uint16Array(f.length);
+    for (let i = 0; i < f.length; i++) out[i] = toHalf(f[i]);
+    return out;
+  }
+  serialize(): SavedProject {
+    this.settleAll();
+    this.changed = false;
+    return {
+      w: this.w, h: this.h, active: this.active,
+      layers: this.layers.map((l) => ({ name: l.name, visible: l.visible, opacity: l.opacity, paint: this.readHalf(l.paint), surf: this.readHalf(l.surf) })),
+    };
+  }
+  load(p: SavedProject) {
+    if (p.w !== this.w || p.h !== this.h || !p.layers.length) return false;
+    this.clearHistory();
+    this.dropWater();
+    for (const l of this.layers) this.freeLayer(l);
+    this.layerSeq = 1;
+    this.layers = p.layers.slice(0, this.maxLayers).map((s) => {
+      const l = this.newLayer(s.name);
+      l.visible = s.visible;
+      l.opacity = s.opacity;
+      this.free(l.paint); this.free(l.surf);
+      l.paint = this.tex(this.w, this.h, 'f16', false, s.paint);
+      l.surf = this.tex(this.w, this.h, 'f16', false, s.surf);
+      return l;
+    });
+    this.active = Math.min(p.active, this.layers.length - 1);
+    this.touched();
+    this.changed = false;
+    return true;
   }
 
   // ---------- vista ----------
@@ -457,12 +726,13 @@ export class PaintEngine {
   }
 
   private renderUniforms(screenW: number, screenH: number, view: number[]) {
-    const bg = toLin([32, 31, 30]);
+    if (this.compDirty) this.compose();
+    const layer = this.layers[this.active];
     const L = [Math.cos(this.light.azimuth) * Math.cos(this.light.elevation), Math.sin(this.light.azimuth) * Math.cos(this.light.elevation), Math.sin(this.light.elevation)];
     return {
-      uPaint: this.paintA, uSurf: this.surfA, uWater: this.waterA, uWPig: this.wpigA, uPaper: this.paper, uRef: this.ref ?? this.paper,
-      uSize: [this.w, this.h], uScreen: [screenW, screenH], uView: view, uPaperScale: this.paperScale, uPaperColor: toLin(this.paperColor), uBg: bg,
-      uLight: L, uRelief: 2.6 * this.relief, uPaperRelief: 0.7 * this.relief, uShowWet: this.showWet ? 1 : 0, uRefAlpha: this.ref ? this.refAlpha : 0,
+      uBelow: this.below, uAbove: this.above, uAboveH: this.aboveH, uPaint: layer.paint, uSurf: layer.surf, uWater: this.waterA, uWPig: this.wpigA, uPaper: this.paper,
+      uSize: [this.w, this.h], uScreen: [screenW, screenH], uView: view, uPaperScale: this.paperScale, uBg: toLin([32, 31, 30]),
+      uLight: L, uRelief: 2.6 * this.relief, uPaperRelief: 0.7 * this.relief, uShowWet: this.showWet ? 1 : 0, uActiveOp: layer.visible ? layer.opacity : 0,
     };
   }
 
@@ -513,8 +783,9 @@ export class PaintEngine {
 
   destroy() {
     const gl = this.gl;
-    for (const e of [...this.undo, ...this.redo]) this.freeEntry(e);
-    for (const t of [this.paintA, this.paintB, this.surfA, this.surfB, this.waterA, this.waterB, this.wpigA, this.wpigB, this.prevPaint, this.prevSurf, this.brushA, this.brushB, this.paper]) this.free(t);
+    this.clearHistory();
+    for (const l of this.layers) this.freeLayer(l);
+    for (const t of [this.paintB, this.surfB, this.waterA, this.waterB, this.wpigA, this.wpigB, this.below, this.above, this.aboveH, this.brushA, this.brushB, this.paper]) this.free(t);
     if (this.ref) this.free(this.ref);
     for (const f of this.fbos.values()) gl.deleteFramebuffer(f);
     for (const { p } of this.progs.values()) gl.deleteProgram(p);

@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PaintEngine, type Rgb } from './gl/engine';
+import { PaintEngine, type LayerInfo, type Rgb, type SavedProject } from './gl/engine';
 import { T } from './i18n';
 import { CanvasInput } from './input';
 import { MEDIA, MEDIA_ORDER, type MediumId } from './media';
 import { makePaper, PAPER_ORDER, type PaperId } from './papers';
 import { TUBOS } from './tubos';
-import { loadReference } from './reference';
+import { loadProject, loadReference, saveProject } from './reference';
 
-type Pop = null | 'medio' | 'color' | 'lienzo';
+type Pop = null | 'medio' | 'color' | 'lienzo' | 'capas';
 /** Versión publicada sola (GitHub Pages): no hay Masu al lado al que volver. */
 const SOLO = import.meta.env.VITE_TALLER_SOLO === '1';
 const SIZES = { chico: [1600, 1200], mediano: [2048, 1536], grande: [2732, 2048] } as const;
 type SizeId = keyof typeof SIZES;
+const sizeOf = (w: number, h: number) => (Object.keys(SIZES) as SizeId[]).find((k) => SIZES[k][0] === w && SIZES[k][1] === h);
 
 const hex = (c: Rgb) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
 function hsvToRgb(h: number, s: number, v: number): Rgb {
@@ -41,6 +42,9 @@ const IC = {
   rehacer: 'M15 7l5 5-5 5M20 12H10a6 6 0 000 12',
   gotero: 'M14 4l6 6-2 2-6-6zM13 7l-8 8v4h4l8-8',
   volver: 'M15 5l-7 7 7 7',
+  capas: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5',
+  ojo: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
+  ojo_no: 'M3 3l18 18M10.6 6.1A10 10 0 0112 6c6 0 10 6 10 6a17 17 0 01-3.2 3.8M6.6 6.6C3.8 8.4 2 12 2 12s4 6 10 6c1.6 0 3-.4 4.3-1',
 };
 
 export function Taller() {
@@ -68,12 +72,29 @@ export function Taller() {
   const [refAlpha, setRefAlpha] = useState(0);
   const [history, setHistory] = useState({ undo: false, redo: false });
   const [physicsOpen, setPhysicsOpen] = useState(() => window.innerWidth >= 1000);
+  const [layers, setLayers] = useState<LayerInfo[]>([]);
+  const [maxLayers, setMaxLayers] = useState(8);
+  // primero se busca el cuadro guardado en el dispositivo; el motor se crea con su tamaño
+  const [boot, setBoot] = useState(false);
+  const pending = useRef<(SavedProject & { paper: string }) | null>(null);
+  useEffect(() => {
+    void loadProject().then((p) => {
+      const k = p && sizeOf(p.w, p.h);
+      if (p && k) {
+        pending.current = p;
+        setCanvasSize(k);
+        if ((PAPER_ORDER as string[]).includes(p.paper)) setPaper(p.paper as PaperId);
+      }
+      setBoot(true);
+    });
+  }, []);
   const live = useRef({ medium, size, load, water, color, clean, picking });
   live.current = { medium, size, load, water, color, clean, picking };
   const simRef = useRef(MEDIA.acuarela.sim);
 
   // Motor: se crea de nuevo al cambiar el tamaño del lienzo.
   useEffect(() => {
+    if (!boot) return;
     const cv = canvasRef.current!;
     const fit = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -91,8 +112,16 @@ export function Taller() {
       return;
     }
     engineRef.current = engine;
-    engine.onHistory = () => setHistory({ undo: engine.canUndo(), redo: engine.canRedo() });
+    engine.layerName = (n) => `${T.capa} ${n}`;
+    engine.clearAll();
+    engine.onHistory = () => { setHistory({ undo: engine.canUndo(), redo: engine.canRedo() }); setLayers(engine.layerList()); };
     engine.setPaper(makePaper(paper));
+    const saved = pending.current;
+    pending.current = null;
+    if (saved) engine.load(saved);
+    engine.onHistory();
+    engine.changed = false;
+    setMaxLayers(engine.maxLayers);
     engine.fitView();
     const input = new CanvasInput(cv, engine, {
       brush: () => ({ radius: live.current.size, spacing: MEDIA[live.current.medium].spacing }),
@@ -134,7 +163,25 @@ export function Taller() {
       engine.destroy();
       engineRef.current = null;
     };
-  }, [canvasSize]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [canvasSize, boot]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Guardado en el dispositivo: cada 45 s si hubo cambios y al salir o cambiar de app.
+  const paperRef = useRef(paper);
+  paperRef.current = paper;
+  useEffect(() => {
+    let saving = false;
+    const save = () => {
+      const e = engineRef.current;
+      if (!e || !e.changed || saving) return;
+      saving = true;
+      try { void saveProject({ ...e.serialize(), paper: paperRef.current }).finally(() => { saving = false; }); } catch { saving = false; }
+    };
+    const id = window.setInterval(save, 45000);
+    const onHide = () => { if (document.visibilityState === 'hidden') save(); };
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', save);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', save); };
+  }, []);
 
   const eng = engineRef.current;
   useEffect(() => { engineRef.current?.setPaper(makePaper(paper)); }, [paper]);
@@ -235,6 +282,9 @@ export function Taller() {
           <button type="button" className="herr" aria-pressed={medium === 'borrador'} title={T.medio.borrador} onClick={() => chooseMedium('borrador')}>
             <Icon d={IC.borrar} />
           </button>
+          <button type="button" className="herr" aria-expanded={pop === 'capas'} title={T.capas} onClick={() => setPop(pop === 'capas' ? null : 'capas')}>
+            <Icon d={IC.capas} />
+          </button>
           <button type="button" className="muestra" aria-expanded={pop === 'color'} title={T.color} style={{ ['--c' as string]: hex(color) }} onClick={() => setPop(pop === 'color' ? null : 'color')} />
         </div>
       </header>
@@ -262,7 +312,7 @@ export function Taller() {
         <button type="button" className="redondo" aria-pressed={picking} title={T.gotero_t} onClick={() => setPicking(!picking)}><Icon d={IC.gotero} /></button>
       </aside>
 
-      <aside className={`fisica${physicsOpen ? '' : ' cerrada'}`} aria-label={T.fisica}>
+      <aside className={`fisica${physicsOpen ? '' : ' cerrada'}`} aria-label={T.fisica} hidden={pop === 'medio' || pop === 'color' || pop === 'capas'}>
         <button type="button" className="fisica-titulo" aria-expanded={physicsOpen} onClick={() => setPhysicsOpen(!physicsOpen)}>{T.fisica}</button>
         {physicsOpen && (
           <div className="fisica-cuerpo">
@@ -313,6 +363,35 @@ export function Taller() {
         </section>
       )}
 
+      {pop === 'capas' && (
+        <section className="pop pop-capas" aria-label={T.capas}>
+          <ul className="capas">
+            {layers.map((l) => (
+              <li key={l.id} className={l.active ? 'activa' : ''}>
+                <button type="button" className="capa-nombre" aria-pressed={l.active} onClick={() => engineRef.current?.setActive(l.id)}>{l.name}</button>
+                <button type="button" className="redondo chico" aria-pressed={!l.visible} title={T.visible} aria-label={T.visible} onClick={() => engineRef.current?.setLayerProps(l.id, { visible: !l.visible })}>
+                  <Icon d={l.visible ? IC.ojo : IC.ojo_no} />
+                </button>
+                {l.active && (
+                  <label className="hslider capa-op"><span>{T.opacidad} {Math.round(l.opacity * 100)}</span>
+                    <input type="range" min={0} max={1} step={0.01} value={l.opacity} onChange={(e) => engineRef.current?.setLayerProps(l.id, { opacity: +e.target.value })} />
+                  </label>
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="capas-acciones">
+            <button type="button" className="boton" disabled={layers.length >= maxLayers} title={layers.length >= maxLayers ? T.max_capas : undefined} onClick={() => engineRef.current?.addLayer()}>{T.nueva_capa}</button>
+            <button type="button" className="boton" disabled={layers.length >= maxLayers} onClick={() => engineRef.current?.duplicateLayer()}>{T.duplicar}</button>
+            <button type="button" className="boton" disabled={layers[layers.length - 1]?.active} onClick={() => engineRef.current?.mergeDown()}>{T.combinar}</button>
+            <button type="button" className="boton" disabled={layers[0]?.active} onClick={() => engineRef.current?.moveLayer(1)}>{T.subir}</button>
+            <button type="button" className="boton" disabled={layers[layers.length - 1]?.active} onClick={() => engineRef.current?.moveLayer(-1)}>{T.bajar}</button>
+            <button type="button" className="boton peligro" disabled={layers.length <= 1} onClick={() => engineRef.current?.removeLayer()}>{T.borrar_capa}</button>
+          </div>
+          <p className="nota">{T.capas_nota}</p>
+        </section>
+      )}
+
       {pop === 'color' && <ColorPop color={color} recent={recent} onChange={chooseColor} />}
 
       {pop === 'lienzo' && (
@@ -335,6 +414,7 @@ export function Taller() {
             </>
           )}
           <button type="button" className="boton primario" onClick={() => void save()}>{T.exportar}</button>
+          <p className="nota">{T.guardado_local}</p>
           <button type="button" className="boton peligro" onClick={() => { if (confirm(T.limpiar_seguro)) engineRef.current?.clearAll(); setPop(null); }}>{T.limpiar}</button>
         </section>
       )}

@@ -165,6 +165,18 @@ ul { list-style: none; margin: 0; padding: 0; }
 .fallo .detalle { color: var(--tinta-3); font-size: var(--t-1); }
 .fallo .boton { display: inline-grid; place-items: center; text-decoration: none; justify-self: center; }
 
+/* Capas: la de arriba primero, como en Procreate */
+.pop-capas { width: min(320px, calc(100% - 24px)); }
+.capas { display: flex; flex-direction: column; gap: 4px; }
+.capas li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px; padding: 4px; border-radius: var(--radio-chico); }
+.capas li.activa { background: var(--lavado); box-shadow: inset 3px 0 0 var(--amarillo); }
+.capa-nombre { height: 40px; padding: 0 12px; text-align: left; overflow-wrap: break-word; min-width: 0; color: var(--tinta-2); }
+.capas li.activa .capa-nombre { color: var(--tinta); }
+.capa-op { grid-column: 1 / -1; padding: 0 12px 4px; }
+.capas-acciones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.boton:disabled { color: var(--tinta-3); background: none; opacity: 0.5; cursor: not-allowed; }
+.nota { margin: 0; font-size: var(--t-1); color: var(--tinta-3); }
+
 @media (hover: hover) {
   .txt:hover, .herr:not([aria-pressed='true']):hover, .redondo:not([aria-pressed='true']):not(:disabled):hover, .pop-medio button:hover, .boton:hover { background: var(--lavado); }
   .boton.primario:hover { background: var(--tinta-2); }

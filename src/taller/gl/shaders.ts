@@ -406,31 +406,102 @@ uniform vec4 uAdd;
 out vec4 o;
 void main() { o = texelFetch(uSrc, ivec2(vPos), 0) * uMul + uAdd; }`;
 
-/** Presentación: papel, pigmento, agua, relieve con luz y brillo del aceite húmedo. */
+/** Compone capas en caché: las de abajo sobre el papel (color + grosor acumulado) y las de arriba entre sí. */
+export const COMP_FS = `${HEAD}${KM}
+in vec2 vPos;
+uniform sampler2D uAcc;
+uniform sampler2D uAccH;
+uniform sampler2D uPaint;
+uniform sampler2D uSurf;
+uniform sampler2D uPaper;
+uniform sampler2D uRef;
+uniform vec2 uSize;
+uniform float uFirst;
+uniform float uOpacity;
+uniform float uMode;      // 0 = abajo (sobre papel), 1 = arriba
+uniform vec3 uPaperColor;
+uniform float uPaperScale;
+uniform float uRefAlpha;
+layout(location = 0) out vec4 oAcc;
+layout(location = 1) out vec4 oH;
+void main() {
+  ivec2 p = ivec2(vPos);
+  vec4 P = texelFetch(uPaint, p, 0);
+  vec4 S = texelFetch(uSurf, p, 0);
+  float a = P.a * uOpacity;
+  if (uMode < 0.5) {
+    vec4 acc;
+    if (uFirst > 0.5) {
+      float g = texture(uPaper, (vPos + 0.5) / uPaperScale).r;
+      vec3 base = uPaperColor * (0.93 + 0.07 * g);
+      if (uRefAlpha > 0.0) base = mix(base, pow(texture(uRef, (vPos + 0.5) / uSize).rgb, vec3(2.2)), uRefAlpha);
+      acc = vec4(base, 0.0);
+    } else acc = texelFetch(uAcc, p, 0);
+    if (a > 1e-3) acc.rgb = kmMix(acc.rgb, 1.0 - a, P.rgb, a);
+    acc.a += S.r * uOpacity;
+    oAcc = acc;
+    oH = vec4(0.0);
+  } else {
+    vec4 acc = uFirst > 0.5 ? vec4(0.0) : texelFetch(uAcc, p, 0);
+    float h = uFirst > 0.5 ? 0.0 : texelFetch(uAccH, p, 0).r;
+    if (a > 1e-3) {
+      acc.rgb = acc.a < 1e-3 ? P.rgb : kmMix(acc.rgb, acc.a * (1.0 - a), P.rgb, a);
+      acc.a = 1.0 - (1.0 - acc.a) * (1.0 - a);
+    }
+    oAcc = acc;
+    oH = vec4(h + S.r * uOpacity, 0.0, 0.0, 0.0);
+  }
+}`;
+
+/** Combina una capa con la de abajo (pigmento sobre pigmento, grosor sumado). */
+export const MERGE_FS = `${HEAD}${KM}
+in vec2 vPos;
+uniform sampler2D uLowP;
+uniform sampler2D uLowS;
+uniform sampler2D uUpP;
+uniform sampler2D uUpS;
+uniform float uLowOp;
+uniform float uUpOp;
+layout(location = 0) out vec4 oPaint;
+layout(location = 1) out vec4 oSurf;
+void main() {
+  ivec2 p = ivec2(vPos);
+  vec4 LP = texelFetch(uLowP, p, 0), LS = texelFetch(uLowS, p, 0);
+  vec4 UP = texelFetch(uUpP, p, 0), US = texelFetch(uUpS, p, 0);
+  float la = LP.a * uLowOp, ua = UP.a * uUpOp;
+  vec3 c = la < 1e-3 ? UP.rgb : (ua < 1e-3 ? LP.rgb : kmMix(LP.rgb, la * (1.0 - ua), UP.rgb, ua));
+  float k = clamp(ua * 3.0, 0.0, 1.0);
+  oPaint = vec4(c, 1.0 - (1.0 - la) * (1.0 - ua));
+  oSurf = vec4(LS.r * uLowOp + US.r * uUpOp, max(LS.g, US.g), mix(LS.b, US.b, k), mix(LS.a, US.a, k));
+}`;
+
+/** Presentación: capas de abajo (en caché), la capa activa, el agua, las capas de arriba, y el relieve con luz. */
 export const RENDER_FS = `${HEAD}${KM}
 in vec2 vUv;
-uniform sampler2D uPaint;
+uniform sampler2D uBelow;   // rgb = color compuesto con papel, a = grosor acumulado
+uniform sampler2D uAbove;   // rgb = color de las capas de arriba, a = cuánto cubren
+uniform sampler2D uAboveH;  // r = grosor de las capas de arriba
+uniform sampler2D uPaint;   // capa activa
 uniform sampler2D uSurf;
 uniform sampler2D uWater;
 uniform sampler2D uWPig;
 uniform sampler2D uPaper;
-uniform sampler2D uRef;
 uniform vec2 uSize;
 uniform vec2 uScreen;
 uniform mat3 uView;       // píxel de pantalla -> píxel del lienzo
 uniform float uPaperScale;
-uniform vec3 uPaperColor;  // lineal
 uniform vec3 uBg;          // lineal
 uniform vec3 uLight;       // dirección de la luz
 uniform float uRelief;     // cuánto se ve el relieve
 uniform float uPaperRelief;
 uniform float uShowWet;
-uniform float uRefAlpha;   // calco de la referencia debajo
+uniform float uActiveOp;
 out vec4 o;
+float paintH(vec2 uv) { return texture(uBelow, uv).a + texture(uSurf, uv).r * uActiveOp + texture(uAboveH, uv).r; }
 float heightAt(vec2 c) {
-  vec4 S = texture(uSurf, c / uSize);
+  float h = paintH(c / uSize);
   float ph = texture(uPaper, c / uPaperScale).r;
-  return S.r * uRelief + ph * uPaperRelief * (1.0 - smoothstep(0.0, 0.25, S.r));
+  return h * uRelief + ph * uPaperRelief * (1.0 - smoothstep(0.0, 0.25, h));
 }
 vec3 compand(vec3 x) { return mix(x * 12.92, 1.055 * pow(x, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), x)); }
 void main() {
@@ -442,12 +513,13 @@ void main() {
   vec4 S = texture(uSurf, uv);
   vec4 W = texture(uWater, uv);
   vec4 G = texture(uWPig, uv);
-  vec4 paper = texture(uPaper, c / uPaperScale);
-  vec3 base = uPaperColor * (0.93 + 0.07 * paper.r);
-  if (uRefAlpha > 0.0) base = mix(base, pow(texture(uRef, uv).rgb, vec3(2.2)), uRefAlpha);
-  if (P.a > 1e-3) base = kmMix(base, 1.0 - P.a, P.rgb, P.a);
+  vec4 A = texture(uAbove, uv);
+  vec3 base = texture(uBelow, uv).rgb;
+  float pa = P.a * uActiveOp;
+  if (pa > 1e-3) base = kmMix(base, 1.0 - pa, P.rgb, pa);
   if (G.a > 1e-5) base = kmMix(base, 1.0, fromKS3(G.rgb), clamp(G.a * 2.0, 0.0, 0.9));
-  // relieve: normal del grosor de pintura y del grano del papel
+  if (A.a > 1e-3) base = kmMix(base, 1.0 - A.a, A.rgb, A.a);
+  // relieve: normal del grosor de todas las capas y del grano del papel
   float px = max(1.0, length(uView[0].xy));
   float hx = heightAt(c + vec2(px, 0.0)) - heightAt(c - vec2(px, 0.0));
   float hy = heightAt(c + vec2(0.0, px)) - heightAt(c - vec2(0.0, px));
@@ -455,12 +527,9 @@ void main() {
   vec3 L = normalize(uLight);
   float diff = 1.0 + 0.7 * (dot(n, L) - L.z);
   vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-  float gloss = S.a * (0.25 + 0.75 * S.g) + 0.6 * smoothstep(0.02, 0.3, W.r);
+  float gloss = S.a * (0.25 + 0.75 * S.g) * uActiveOp * (1.0 - A.a) + 0.6 * smoothstep(0.02, 0.3, W.r);
   float spec = pow(max(dot(n, H), 0.0), 60.0) * gloss * 0.35;
   vec3 col = base * diff + spec;
-  if (uShowWet > 0.5) col = mix(col, vec3(0.1, 0.35, 0.9), 0.35 * max(S.g, smoothstep(0.0, 0.2, W.r)));
+  if (uShowWet > 0.5) col = mix(col, vec3(0.1, 0.35, 0.9), 0.35 * max(S.g * uActiveOp, smoothstep(0.0, 0.2, W.r)));
   o = vec4(compand(clamp(col, 0.0, 1.0)), 1.0);
 }`;
-
-/** Lee el color que se ve en un punto (gotero) y el lienzo entero para exportar. */
-export const PICK_FS = RENDER_FS;
