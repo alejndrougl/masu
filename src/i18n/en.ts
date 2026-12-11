@@ -63,6 +63,7 @@ export const en: Dict = {
     tamano_real_en_hojas_2: 'Actual size on A4 sheets',
     tecla: '{name} · key {key}',
     todo_se_analiza_en: 'Everything is analyzed on your computer. Your images never leave it.',
+    version_web: 'Web version: the first time you analyze an image the models download (about 1 GB) and stay saved in this browser. Your images still never leave your computer.',
     ver_la_foto_original: 'See the original photo',
     volver_al_inicio: 'Back to start',
   },

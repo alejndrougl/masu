@@ -1002,7 +1002,7 @@ let depthRunning = false;
 async function ensureFaces() {
   if (get().bodyFaces) return;
   try {
-    const res = await fetch('/models/mhr-faces.bin');
+    const res = await fetch(`${import.meta.env.BASE_URL}models/mhr-faces.bin`);
     if (res.ok) set({ bodyFaces: new Int32Array(await res.arrayBuffer()) });
   } catch (err) {
     console.error(err);

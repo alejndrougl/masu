@@ -1,5 +1,7 @@
 # Masu 升
 
+**Pruébalo sin instalar nada: https://alejndrougl.github.io/masu/app/** (la primera vez descarga los modelos, cerca de 1 GB, y el navegador los guarda; tus imágenes siguen sin salir de tu computadora). El **Taller** de pintura está en https://alejndrougl.github.io/masu/.
+
 Cuadrícula y análisis de imagen para pintar por cuadrantes. *Masu* es cada casilla de una cuadrícula en japonés.
 
 Corre completo en tu computadora: las imágenes no salen de ella y, ya instalado, funciona sin internet.

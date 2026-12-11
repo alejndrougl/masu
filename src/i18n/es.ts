@@ -61,6 +61,7 @@ export const es = {
     tamano_real_en_hojas_2: 'Tamaño real en hojas A4',
     tecla: '{name} · tecla {key}',
     todo_se_analiza_en: 'Todo se analiza en tu computadora. Tus imágenes no salen de aquí.',
+    version_web: 'Versión web: la primera vez que analizas una imagen se descargan los modelos (cerca de 1 GB) y quedan guardados en este navegador. Tus imágenes siguen sin salir de tu computadora.',
     ver_la_foto_original: 'Ver la foto original',
     volver_al_inicio: 'Volver al inicio',
   },

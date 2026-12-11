@@ -9,32 +9,12 @@ import { inflateRawSync } from 'node:zlib';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const models = join(root, 'public', 'models');
-const MP = 'https://storage.googleapis.com/mediapipe-models';
-const HF = 'https://huggingface.co';
 
-const FILES = [
-  ['face_landmarker.task', `${MP}/face_landmarker/face_landmarker/float16/1/face_landmarker.task`],
-  ['hand_landmarker.task', `${MP}/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`],
-  ['anime_hand.onnx', `${HF}/deepghs/anime_hand_detection/resolve/main/hand_detect_v1.0_n/model.onnx`],
-  ['anime_eye.onnx', `${HF}/deepghs/anime_eye_detection/resolve/main/eye_detect_v1.0_n/model.onnx`],
-  ['vitpose-animal.onnx', `${HF}/JunkyByte/easy_ViTPose/resolve/main/onnx/apt36k/vitpose-s-apt36k.onnx`],
-  ['partes-cuerpo.onnx', `${HF}/Xenova/segformer_b2_clothes/resolve/main/onnx/model_quantized.onnx`],
-  ['partes-cara.onnx', `${HF}/Xenova/face-parsing/resolve/main/onnx/model_quantized.onnx`],
-  ['dw-ll_ucoco_384.onnx', `${HF}/yzd-v/DWPose/resolve/main/dw-ll_ucoco_384.onnx`],
-  ['instanthmr-medium.onnx', `${HF}/momolesang/InstantHMR/resolve/main/instanthmr-medium.onnx`],
-  ['mhr-body.onnx', `${HF}/momolesang/InstantHMR/resolve/main/mhr-body.onnx`],
-  ['isnet-anime_1024.onnx', `${HF}/jellybox/isnet-anime/resolve/main/isnet-anime_1024.onnx`],
-  ['line-art.onnx', `${HF}/rocca/informative-drawings-line-art-onnx/resolve/main/model.onnx`],
-  ['efficientdet_lite2.tflite', `${MP}/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite`],
-  ['anime_face.onnx', `${HF}/deepghs/anime_face_detection/resolve/main/face_detect_v1.4_s/model.onnx`],
-  ['anime_person.onnx', `${HF}/deepghs/anime_person_detection/resolve/main/person_detect_v1.3_s/model.onnx`],
-  ['real_face.onnx', `${HF}/deepghs/real_face_detection/resolve/main/face_detect_v0_s_yv11/model.onnx`],
-  ['anime_real.onnx', `${HF}/deepghs/anime_real_cls/resolve/main/mobilenetv3_v1.4_dist/model.onnx`],
-  ...['config.json', 'preprocessor_config.json', 'onnx/model_quantized.onnx']
-    .map((f) => [`onnx-community/depth-anything-v2-small/${f}`, `${HF}/onnx-community/depth-anything-v2-small/resolve/main/${f}`]),
-  ...['config.json', 'preprocessor_config.json', 'onnx/vision_encoder.onnx', 'onnx/prompt_encoder_mask_decoder.onnx']
-    .map((f) => [`Xenova/slimsam-77-uniform/${f}`, `${HF}/Xenova/slimsam-77-uniform/resolve/main/${f}`]),
-];
+// La misma lista la usa la versión web para pedir cada modelo directo a su origen.
+const FILES = JSON.parse(readFileSync(join(root, 'scripts', 'modelos.json'), 'utf8'));
+// --web: solo lo que el navegador no puede pedir a otro sitio (RTMPose viene en un .zip y las
+// caras de la malla se sacan del modelo), más los motores WASM. Para GitHub Pages.
+const WEB = process.argv.includes('--web');
 
 /** RTMPose solo se publica dentro de un .zip: se saca el modelo sin dejar el resto. */
 async function fetchFromZip(rel, url, suffix) {
@@ -109,8 +89,11 @@ function copyWasm() {
 }
 
 console.log('Masu · preparando modelos');
-for (const [rel, url] of FILES) await fetchTo(rel, url);
+// En --web el modelo del cuerpo se baja solo para sacarle las caras; si ya estaba, se respeta.
+const hadBody = existsSync(join(models, 'mhr-body.onnx'));
+for (const [rel, url] of FILES) if (!WEB || rel === 'mhr-body.onnx') await fetchTo(rel, url);
 await fetchFromZip('rtmpose-hand.onnx', 'https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-hand5_pt-aic-coco_210e-256x256-74fb594_20230320.zip', 'end2end.onnx');
 extractFaces();
+if (WEB && !hadBody) rmSync(join(models, 'mhr-body.onnx'), { force: true });
 copyWasm();
 console.log('Listo.');

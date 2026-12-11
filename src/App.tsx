@@ -242,6 +242,7 @@ function Empty({ onPick }: { onPick: () => void }) {
           <LangToggle className="btn btn-line" />
         </div>
         <p className="note">{tx('app.todo_se_analiza_en')}</p>
+        {import.meta.env.VITE_MODELOS_REMOTOS === '1' && <p className="note">{tx('app.version_web')}</p>}
         {saved.length > 0 && (
           <div className="recents">
             <h3>{tx('common.seguir_con')}</h3>

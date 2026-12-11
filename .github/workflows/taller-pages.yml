@@ -1,4 +1,4 @@
-name: Taller en GitHub Pages
+name: GitHub Pages (Taller + Masu web)
 on:
   push:
     branches: [main]
@@ -21,6 +21,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx vite build --config vite.taller.config.ts
+      # Masu completo en /app/: los modelos se piden a Hugging Face y Google desde el navegador;
+      # aquí solo se preparan los motores WASM y lo que no se puede pedir a otro sitio.
+      - run: node scripts/setup.mjs --web
+      - run: npx vite build --base=/masu/app/ --outDir dist-taller/app
+        env:
+          VITE_MODELOS_REMOTOS: '1'
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist-taller

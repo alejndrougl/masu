@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { FaceLandmarker, FilesetResolver, HandLandmarker, ObjectDetector } from '@mediapipe/tasks-vision';
+import MODELOS from '../../scripts/modelos.json';
 import { AutoProcessor, RawImage, SamModel, Tensor, env } from '@huggingface/transformers';
 import * as ort from 'onnxruntime-web';
 import type { AnimalMarks, DrawnFace, HandMarks, Pt, Rect, Subject } from '../lib/types';
@@ -25,11 +26,16 @@ export type VisionRequest =
 const reply = (msg: unknown, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(msg, transfer);
 const progress = (id: number, step: string) => reply({ id, type: 'progress', step });
 
-const BASE = new URL('/', self.location.href).href;
-env.allowRemoteModels = false;
-env.allowLocalModels = true;
+// La base del sitio: en GitHub Pages Masu no vive en la raíz del dominio.
+const BASE = new URL(import.meta.env.BASE_URL, self.location.href).href;
+// Versión web: sin `npm run setup`, cada modelo se pide a su origen (Hugging Face, Google) y se
+// guarda en el navegador; la segunda visita ya no descarga nada.
+const REMOTE = import.meta.env.VITE_MODELOS_REMOTOS === '1';
+const REMOTOS = new Map(MODELOS as [string, string][]);
+env.allowRemoteModels = REMOTE;
+env.allowLocalModels = !REMOTE;
 env.localModelPath = `${BASE}models/`;
-env.useBrowserCache = false;
+env.useBrowserCache = REMOTE;
 const threads = (self as unknown as { crossOriginIsolated?: boolean }).crossOriginIsolated
   ? Math.min(6, Math.max(2, (navigator.hardwareConcurrency || 4) - 2))
   : 1;
@@ -65,11 +71,28 @@ async function vision() {
   return fileset;
 }
 
-const model = (name: string) => `${BASE}models/${name}`;
+const model = (name: string) => (REMOTE && REMOTOS.get(name)) || `${BASE}models/${name}`;
+
+/** En la versión web los modelos se guardan en el navegador: se bajan una sola vez. */
+async function modelBytes(name: string): Promise<Uint8Array> {
+  const url = model(name);
+  const store = typeof caches !== 'undefined' ? await caches.open('masu-modelos-v1').catch(() => null) : null;
+  const hit = store ? await store.match(url) : undefined;
+  if (hit) return new Uint8Array(await hit.arrayBuffer());
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${name}: ${res.status}`);
+  if (store) await store.put(url, res.clone()).catch(() => {});
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** Para MediaPipe: ruta local, o los bytes ya guardados en la versión web. */
+async function asset(name: string): Promise<{ modelAssetPath: string } | { modelAssetBuffer: Uint8Array }> {
+  return REMOTE ? { modelAssetBuffer: await modelBytes(name) } : { modelAssetPath: model(name) };
+}
 
 async function loadFaces() {
   faces ??= await FaceLandmarker.createFromOptions(await vision(), {
-    baseOptions: { modelAssetPath: model('face_landmarker.task'), delegate: 'CPU' },
+    baseOptions: { ...(await asset('face_landmarker.task')), delegate: 'CPU' },
     runningMode: 'IMAGE',
     numFaces: 12,
     minFaceDetectionConfidence: 0.45,
@@ -81,7 +104,7 @@ async function loadFaces() {
 
 async function loadObjects() {
   objects ??= await ObjectDetector.createFromOptions(await vision(), {
-    baseOptions: { modelAssetPath: model('efficientdet_lite2.tflite'), delegate: 'CPU' },
+    baseOptions: { ...(await asset('efficientdet_lite2.tflite')), delegate: 'CPU' },
     runningMode: 'IMAGE',
     scoreThreshold: 0.35,
     maxResults: 24,
@@ -93,7 +116,7 @@ let handMesh: HandLandmarker | null = null;
 
 async function loadHands() {
   handMesh ??= await HandLandmarker.createFromOptions(await vision(), {
-    baseOptions: { modelAssetPath: model('hand_landmarker.task'), delegate: 'CPU' },
+    baseOptions: { ...(await asset('hand_landmarker.task')), delegate: 'CPU' },
     runningMode: 'IMAGE',
     numHands: 6,
     minHandDetectionConfidence: 0.3,
@@ -105,7 +128,8 @@ async function loadHands() {
 const DRAWN_SURE = 0.72;
 
 async function session(file: string) {
-  return ort.InferenceSession.create(model(file), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+  const options: ort.InferenceSession.SessionOptions = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
+  return REMOTE ? ort.InferenceSession.create(await modelBytes(file), options) : ort.InferenceSession.create(model(file), options);
 }
 
 function iou(a: Rect, b: Rect): number {

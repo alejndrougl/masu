@@ -4,6 +4,8 @@
 
 *Leer en español: [README.es.md](README.es.md)*
 
+**Try it now, nothing to install: https://alejndrougl.github.io/masu/app/** (the first analysis downloads the models, about 1 GB, and your browser keeps them for next time; your images still never leave your computer). The painting **Studio** is at https://alejndrougl.github.io/masu/.
+
 ![Construction, before and after](docs/screenshots/construction.png)
 
 - **Runs entirely on your computer.** Your images never leave it, and once installed it works offline.

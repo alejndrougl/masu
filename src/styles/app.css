@@ -99,7 +99,9 @@ ul, ol { list-style: none; }
 .mark { display: block; width: 21px; height: 21px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; transition: transform 140ms var(--ease-out); }
 .mark .f { fill: currentColor; stroke: none; }
 /* Una fila por modo: el número sale de la lista de modos, así un modo nuevo no se monta en otro. */
-.rail ul { --row: min(52px, calc((100vh - 178px) / var(--n, 14))); position: relative; flex: 1; width: 100%; min-height: 0; display: grid; grid-template-rows: repeat(var(--n, 14), var(--row)); align-content: start; }
+/* Las filas se reparten el alto que de verdad queda (hasta 52 px): así ningún botón de abajo
+   (tema, idioma, Taller) se monta sobre el último modo, se agregue lo que se agregue. */
+.rail ul { --row: min(52px, calc(100% / var(--n, 14))); position: relative; flex: 1; width: 100%; min-height: 0; display: grid; grid-template-rows: repeat(var(--n, 14), minmax(0, 52px)); align-content: start; }
 .rail li { position: relative; z-index: 1; min-height: 0; }
 .rail li button, .theme {
   position: relative;
@@ -779,7 +781,6 @@ ul, ol { list-style: none; }
   .rail { gap: 6px; padding: 10px 0 6px; }
   .seal { width: 28px; height: 28px; font-size: 19px; }
   .rail .mark { width: 18px; height: 18px; }
-  .rail ul { --row: min(52px, calc((100vh - 134px) / var(--n, 14))); }
   .theme { height: 34px; }
   .theme.lang { height: 26px; }
 }
