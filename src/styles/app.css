@@ -308,6 +308,7 @@ ul, ol { list-style: none; }
 .number input:focus { outline: 0; border-color: var(--rojo); box-shadow: 0 1px 0 var(--rojo); }
 .dims { display: grid; grid-template-columns: auto auto auto 1fr; align-items: end; gap: 10px; }
 .dims-x { font-family: var(--serif); font-size: 18px; color: var(--ink-3); padding-bottom: 6px; }
+.dims-value { font-size: 14px; color: var(--ink-2); padding-bottom: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px 4px; }
 .preset {
@@ -803,3 +804,11 @@ ul, ol { list-style: none; }
   .print-page img { display: block; max-width: 100%; }
   .print-page figcaption { font: 9pt var(--sans); color: #333; padding-top: 2mm; }
 }
+
+/* Bordes que la foto deja sin cubrir, en Lienzo: una tabla corta de cuatro medidas. */
+.edges-title { margin: 4px 0 6px; font-size: 13px; color: var(--ink-2); }
+.edges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 10px; }
+.edges div { display: grid; gap: 2px; }
+.edges dt { font-size: 11.5px; color: var(--ink-3); }
+.edges dd { margin: 0; font-size: 15px; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.edges dt::first-letter { text-transform: uppercase; }

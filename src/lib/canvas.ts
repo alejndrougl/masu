@@ -73,9 +73,33 @@ export function orient(p: { w: number; h: number }, iw: number, ih: number): { w
   return landscape ? { w: long, h: short } : { w: short, h: long };
 }
 
-/** Rectángulo de la imagen (en píxeles) que entra en el lienzo con ese encuadre. */
+/**
+ * Zoom con el que la foto entera cabe en el lienzo (≤ 1).
+ * Con zoom 1 la foto cubre el lienzo y se recorta; por debajo quedan bordes sin foto.
+ */
+export function fitZoom(iw: number, ih: number, aspect: number): number {
+  const photo = iw / ih;
+  return Math.min(photo / aspect, aspect / photo);
+}
+
+/** Lo más que se puede alejar: la foto a la cuarta parte de lo que ocupa encajada. */
+export function minZoom(iw: number, ih: number, aspect: number): number {
+  return Math.max(0.05, fitZoom(iw, ih, aspect) * 0.25);
+}
+
+/** Recorre un eje: con la foto más grande que el lienzo se recorta; si es más chica, se mueve dentro. */
+function slide(size: number, view: number, center: number): number {
+  const lo = Math.min(0, size - view);
+  const hi = Math.max(0, size - view);
+  return Math.min(hi, Math.max(lo, center * size - view / 2));
+}
+
+/**
+ * Rectángulo de la imagen (en píxeles) que ocupa el lienzo con ese encuadre.
+ * Con zoom < 1 es más grande que la foto: lo que sale de ella es lienzo en blanco.
+ */
 export function frameRect(iw: number, ih: number, aspect: number, crop: Crop): Rect {
-  const zoom = Math.max(1, crop.zoom);
+  const zoom = Math.max(0.05, crop.zoom);
   let w: number;
   let h: number;
   if (iw / ih > aspect) {
@@ -87,15 +111,64 @@ export function frameRect(iw: number, ih: number, aspect: number, crop: Crop): R
   }
   w /= zoom;
   h /= zoom;
-  const x = Math.min(iw - w, Math.max(0, crop.cx * iw - w / 2));
-  const y = Math.min(ih - h, Math.max(0, crop.cy * ih - h / 2));
-  return { x, y, w, h };
+  return { x: slide(iw, w, crop.cx), y: slide(ih, h, crop.cy), w, h };
+}
+
+/** El mismo encuadre con el centro donde de verdad quedó después de topar con los bordes. */
+export function clampCrop(iw: number, ih: number, aspect: number, crop: Crop): Crop {
+  const r = frameRect(iw, ih, aspect, crop);
+  return { ...crop, cx: (r.x + r.w / 2) / iw, cy: (r.y + r.h / 2) / ih };
 }
 
 /** Porcentaje de la foto que el lienzo deja fuera. */
 export function cropLoss(iw: number, ih: number, aspect: number, crop: Crop): number {
   const r = frameRect(iw, ih, aspect, crop);
-  return 1 - (r.w * r.h) / (iw * ih);
+  const w = Math.max(0, Math.min(iw, r.x + r.w) - Math.max(0, r.x));
+  const h = Math.max(0, Math.min(ih, r.y + r.h) - Math.max(0, r.y));
+  return Math.max(0, 1 - (w * h) / (iw * ih));
+}
+
+export interface Placement {
+  /** Dónde cae la foto visible, en unidades del lienzo (cm). */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Lienzo sin foto en cada lado. */
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** Como en Word: dónde queda la imagen dentro de la hoja y cuánto margen deja. */
+export function placement(iw: number, ih: number, canvas: Pick<CanvasSize, 'w' | 'h'>, crop: Crop): Placement {
+  const r = frameRect(iw, ih, canvas.w / canvas.h, crop);
+  const k = canvas.w / r.w;
+  const left = Math.max(0, -r.x) * k;
+  const top = Math.max(0, -r.y) * k;
+  const right = Math.max(0, r.x + r.w - iw) * k;
+  const bottom = Math.max(0, r.y + r.h - ih) * k;
+  const tidy = (v: number) => (v < 1e-6 ? 0 : v);
+  return {
+    x: left,
+    y: top,
+    w: canvas.w - left - right,
+    h: canvas.h - top - bottom,
+    left: tidy(left),
+    right: tidy(right),
+    top: tidy(top),
+    bottom: tidy(bottom),
+  };
+}
+
+/** Encuadre que pone la foto completa con el ancho (o alto) pedido en cm, centrada. */
+export function cropForWidth(iw: number, ih: number, canvas: Pick<CanvasSize, 'w' | 'h'>, width: number, crop: Crop): Crop {
+  const aspect = canvas.w / canvas.h;
+  const base = frameRect(iw, ih, aspect, { cx: 0.5, cy: 0.5, zoom: 1 });
+  // Con zoom z el lienzo abarca base.w / z píxeles: la foto mide iw · z / base.w del ancho del lienzo.
+  const zoom = (width / canvas.w) * (base.w / iw);
+  return { ...crop, zoom: Math.max(minZoom(iw, ih, aspect), Math.min(4, zoom)) };
 }
 
 export interface Grid {

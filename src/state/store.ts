@@ -232,7 +232,7 @@ export const initialState: State = {
   image: null,
   canvas: { w: 30, h: 40, unit: 'cm' },
   crop: { cx: 0.5, cy: 0.5, zoom: 1 },
-  grid: { cell: 5, origin: 'corner', diagonals: false, half: false, labels: true, visible: true, opacity: 0.7, rhombus: false },
+  grid: { cell: 5, origin: 'corner', diagonals: false, half: false, labels: true, visible: true, opacity: 0.7, rhombus: false, ruler: true },
   frame: null,
   thresholds: [64, 128, 192],
   zones: [false, false, false, false],

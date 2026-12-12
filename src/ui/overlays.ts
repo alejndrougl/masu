@@ -1,4 +1,4 @@
-import { buildGrid, cellName, locate } from '../lib/canvas';
+import { buildGrid, cellName, formatNumber, locate, placement } from '../lib/canvas';
 import { toPath } from '../lib/edges';
 import { activeScheme, convexHull, readComposition, visualBalance, type Scheme } from '../lib/composition';
 import { buildFigure, type Cylinder, type FigureInput, type FigureModel } from '../lib/figure';
@@ -1799,6 +1799,69 @@ function comparePrims(s: State, v: View): Prim[] {
   return out;
 }
 
+const RULER_MODES = new Set<State['mode']>(['lienzo', 'cuadros', 'pintar']);
+
+/**
+ * Regla por fuera del lienzo, abajo y a la derecha (arriba e izquierda llevan las letras y números):
+ * marcas cada centímetro o medio pulgada y cifras donde caben. En Lienzo marca en rojo dónde empieza y
+ * termina la foto, para medir los bordes que quedan sin pintar.
+ */
+function canvasRulerPrims(s: State, v: View): Prim[] {
+  const { W, H, unit } = v;
+  const inches = s.canvas.unit === 'in';
+  // Paso de la marca chica y cada cuántas lleva cifra, en cm.
+  const step = inches ? 2.54 / 2 : 1;
+  const kx = W / s.canvas.w;
+  const ky = H / s.canvas.h;
+  const px = (step * kx) / unit;
+  const fine = px >= 4;
+  const every = (inches ? [2, 4, 8, 20] : [5, 10, 20, 50]).find((n) => (n * step * kx) / unit >= 26) ?? (inches ? 40 : 100);
+  const big = inches ? 2 : 5;
+  const gap = 3 * unit;
+  const long = 7 * unit;
+  const mid = 4.5 * unit;
+  const short = 2.5 * unit;
+  const size = 8.5 * unit;
+  const f = (n: number) => (Math.round(n * 10) / 10).toString();
+  const out: Prim[] = [];
+  let d = `M0 ${f(H + gap)}H${f(W)}M${f(W + gap)} 0V${f(H)}`;
+  const label = (i: number) => formatNumber(inches ? i / 2 : i);
+  for (let i = 0; i * step <= s.canvas.w + 1e-6; i++) {
+    const named = i % every === 0;
+    if (!fine && !named && i % big) continue;
+    const x = i * step * kx;
+    const len = named ? long : i % big === 0 ? mid : short;
+    d += `M${f(x)} ${f(H + gap)}v${f(len)}`;
+    if (named && i > 0) out.push({ t: 'text', x, y: H + gap + long + size * 1.05, s: label(i), size, fill: 'var(--ink-2)', anchor: 'middle' });
+  }
+  for (let i = 0; i * step <= s.canvas.h + 1e-6; i++) {
+    const named = i % every === 0;
+    if (!fine && !named && i % big) continue;
+    const y = i * step * ky;
+    const len = named ? long : i % big === 0 ? mid : short;
+    d += `M${f(W + gap)} ${f(y)}h${f(len)}`;
+    if (named && i > 0) out.push({ t: 'text', x: W + gap + long + 2 * unit, y: y + size * 0.36, s: label(i), size, fill: 'var(--ink-2)', anchor: 'start' });
+  }
+  out.push({ t: 'path', d, stroke: 'var(--ink-2)', w: 1, alpha: 0.85 });
+  out.push({ t: 'text', x: W + gap + long + 2 * unit, y: H + gap + long + size * 1.05, s: inches ? 'in' : 'cm', size, fill: 'var(--ink-2)', anchor: 'start' });
+  if (s.mode === 'lienzo' && s.image) {
+    const p = placement(s.image.w, s.image.h, s.canvas, s.crop);
+    let edge = '';
+    if (p.left > 0) edge += `M${f(p.x * kx)} ${f(H + gap)}v${f(long + 2 * unit)}`;
+    if (p.right > 0) edge += `M${f((p.x + p.w) * kx)} ${f(H + gap)}v${f(long + 2 * unit)}`;
+    if (p.top > 0) edge += `M${f(W + gap)} ${f(p.y * ky)}h${f(long + 2 * unit)}`;
+    if (p.bottom > 0) edge += `M${f(W + gap)} ${f((p.y + p.h) * ky)}h${f(long + 2 * unit)}`;
+    if (edge) out.push({ t: 'path', d: edge, stroke: ROJO, w: 2 });
+    // El contorno de la foto dentro del lienzo, para ver el borde aunque la foto sea clara.
+    if (p.left + p.right + p.top + p.bottom > 0) {
+      const x0 = p.x * kx;
+      const y0 = p.y * ky;
+      out.push({ t: 'path', d: `M${f(x0)} ${f(y0)}H${f(x0 + p.w * kx)}V${f(y0 + p.h * ky)}H${f(x0)}Z`, stroke: ROJO, w: 1, dash: [4 * unit, 3 * unit], alpha: 0.8 });
+    }
+  }
+  return out;
+}
+
 export function buildPrims(s: State, v: View): Prim[] {
   const out: Prim[] = [];
   if (!s.frame || s.peek) return out;
@@ -1818,6 +1881,7 @@ export function buildPrims(s: State, v: View): Prim[] {
     else if (s.planView !== 'ninguno') out.push(...planPrims(s, v));
   }
   if (s.grid.visible) out.push(...gridPrims(s, v));
+  if (RULER_MODES.has(s.mode) && s.grid.ruler !== false) out.push(...canvasRulerPrims(s, v));
   return out;
 }
 

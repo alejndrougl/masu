@@ -18,8 +18,8 @@
 | Key | Mode | What for |
 | --- | --- | --- |
 | 1 | Reading | Summary of the image and recommendations; each finding links to its tool |
-| 2 | Canvas | Canvas size (presets or custom) and framing |
-| 3 | Grid | Grid in cm or inches, by count or as diamonds, and a close reading of each cell |
+| 2 | Canvas | Pick the canvas first (presets or custom), then place the photo: fill and crop, or fit the whole photo and keep empty borders, with the exact photo width and border sizes in cm. Or size the canvas to the photo |
+| 3 | Grid | Grid in cm or inches, typed to the exact size, by count or as diamonds, a cm ruler on the edges, and a close reading of each cell |
 | 4 | Values | Value zones, 3 to 11 step scales, notan, squint, histogram |
 | 5 | Color | Temperature, saturation, hard and soft edges, harmony, eyedropper and mixing recipes for your own tubes |
 | 6 | Subjects | Real, anime and animal faces, covered heads, hands, feet and objects; face guides and the Loomis ball |

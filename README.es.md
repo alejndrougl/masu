@@ -26,8 +26,8 @@ Doble clic en **`Abrir Masu.bat`**. La primera vez instala todo y baja los model
 | Tecla | Modo | Para qué |
 | --- | --- | --- |
 | 1 | Lectura | Resumen de la imagen y recomendaciones; cada hallazgo lleva a su herramienta |
-| 2 | Lienzo | Medidas del lienzo (o personalizadas) y encuadre |
-| 3 | Cuadros | Cuadrícula en cm, por número de cuadros o en rombos, y lectura de cada cuadro |
+| 2 | Lienzo | Primero eliges el lienzo (medidas comunes o personalizadas) y luego acomodas la foto: llenarlo y recortar, o meter la foto completa y dejar bordes, con el ancho exacto de la foto y cada borde en cm. O ajustar el lienzo a la foto |
+| 3 | Cuadros | Cuadrícula en cm o pulgadas con la medida exacta que escribas, por número de cuadros o en rombos, regla en cm en los bordes y lectura de cada cuadro |
 | 4 | Valores | Zonas, escala de 3 a 11 valores, notan, entrecerrar los ojos, histograma y espectrograma |
 | 5 | Color | Temperatura, saturación, bordes duros y suaves, armonía, gotero y recetas de mezcla con tus tubos |
 | 6 | Sujetos | Rostros humanos, anime, caras de animal, cabezas cubiertas, manos, pies y objetos; guías del rostro y bola de Loomis |

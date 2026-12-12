@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { buildGrid, formatNumber } from '../lib/canvas';
+import { buildGrid, clampCrop, formatNumber, minZoom } from '../lib/canvas';
 import { hex } from '../lib/color';
 import { currentRect, segmentAt, setCrop } from '../state/engine';
 import { get, set, useStore } from '../state/store';
@@ -131,6 +131,9 @@ export function Stage() {
     c.width = Math.max(1, Math.round(rect.w * k));
     c.height = Math.max(1, Math.round(rect.h * k));
     const ctx = c.getContext('2d')!;
+    // Lo que la foto no alcanza a cubrir es lienzo en blanco, igual que en el análisis.
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(image.bitmap, rect.x, rect.y, rect.w, rect.h, 0, 0, c.width, c.height);
   }, [mode, image, crop, canvas]);
@@ -195,8 +198,9 @@ export function Stage() {
       const s = get();
       if (!s.image) return;
       if (s.mode === 'lienzo') {
-        const zoom = Math.min(4, Math.max(1, s.crop.zoom * Math.exp(-e.deltaY * 0.0012)));
-        setCrop({ ...s.crop, zoom });
+        const aspect = s.canvas.w / s.canvas.h;
+        const zoom = Math.min(4, Math.max(minZoom(s.image.w, s.image.h, aspect), s.crop.zoom * Math.exp(-e.deltaY * 0.0012)));
+        setCrop(clampCrop(s.image.w, s.image.h, aspect, { ...s.crop, zoom }));
         return;
       }
       const r = sheetRef.current!.getBoundingClientRect();
@@ -348,9 +352,7 @@ export function Stage() {
         const sw = sheetRef.current!.getBoundingClientRect();
         const cx = p.crop.cx - (dx / sw.width) * (r.w / image.w);
         const cy = p.crop.cy - (dy / sw.height) * (r.h / image.h);
-        const halfW = r.w / image.w / 2;
-        const halfH = r.h / image.h / 2;
-        setCrop({ ...p.crop, cx: Math.min(1 - halfW, Math.max(halfW, cx)), cy: Math.min(1 - halfH, Math.max(halfH, cy)) });
+        setCrop(clampCrop(image.w, image.h, canvas.w / canvas.h, { ...p.crop, cx, cy }));
       } else if (view.k > 1) {
         setView({ ...p.view, x: p.view.x + dx, y: p.view.y + dy });
       }

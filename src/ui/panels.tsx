@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { PRESETS, buildGrid, cellName, convertUnit, cropLoss, exactCells, formatNumber, orient } from '../lib/canvas';
+import { PRESETS, buildGrid, cellName, clampCrop, convertUnit, cropForWidth, cropLoss, exactCells, fitZoom, formatNumber, minZoom, orient, placement } from '../lib/canvas';
 import { faceLight, lightDirection, readCell } from '../lib/cell';
 import { labToRgb, paletteFrom, sampleLab } from '../lib/color';
 import { regionHistogram, valueReading, waveform, zoneOf, zoneShares } from '../lib/tones';
@@ -47,6 +47,12 @@ export function LienzoPanel() {
   const h = shown(canvas.h);
   const aspect = canvas.w / canvas.h;
   const loss = cropLoss(image.w, image.h, aspect, crop);
+  const fit = fitZoom(image.w, image.h, aspect);
+  const lowest = minZoom(image.w, image.h, aspect);
+  const edges = placement(image.w, image.h, canvas, crop);
+  // La foto entera, aunque una parte quede fuera del lienzo.
+  const photoW = (image.w * canvas.w) / currentRect()!.w;
+  const photoH = (photoW * image.h) / image.w;
   const cut = cutSubjects(subjects, currentRect(), image);
   const photoLike = () => {
     const long = Math.max(canvas.w, canvas.h);
@@ -95,15 +101,46 @@ export function LienzoPanel() {
         </div>
       </Section>
       <Section title={tx('common.encuadre')}>
+        <div className="row">
+          <Button onClick={() => setCrop({ cx: 0.5, cy: 0.5, zoom: 1 })}>{tx('panels.llenar_el_lienzo')}</Button>
+          <Button onClick={() => setCrop({ cx: 0.5, cy: 0.5, zoom: fit })}>{tx('panels.foto_completa')}</Button>
+        </div>
         <Slider
-          label={tx('panels.acercar')}
+          label={tx('panels.tamano_de_la_foto')}
           value={crop.zoom}
-          min={1}
+          min={lowest}
           max={4}
           step={0.01}
-          format={(v) => `${v.toFixed(1)}×`}
-          onChange={(zoom) => setCrop({ ...crop, zoom })}
+          format={(v) => `${Math.round(v * 100)}%`}
+          onChange={(zoom) => setCrop(clampCrop(image.w, image.h, aspect, { ...crop, zoom }))}
         />
+        <div className="dims">
+          <NumberField
+            label={tx('panels.ancho_de_la_foto')}
+            value={shown(photoW)}
+            min={0.5}
+            max={2000}
+            onCommit={(v) => setCrop(clampCrop(image.w, image.h, aspect, cropForWidth(image.w, image.h, canvas, inCm(v), crop)))}
+          />
+          <span className="dims-x">×</span>
+          <span className="dims-value">{formatNumber(shown(photoH))} {unitLabel(unit)}</span>
+        </div>
+        {(edges.top > 0 || edges.bottom > 0 || edges.left > 0 || edges.right > 0) && (
+          <>
+            <p className="edges-title">{tx('panels.bordes_sin_foto')}</p>
+            <dl className="edges">
+              {(['arriba', 'abajo', 'izquierda', 'derecha'] as const).map((side) => (
+                <div key={side}>
+                  <dt>{tx(SIDE_KEY[side])}</dt>
+                  <dd>
+                    {formatNumber(shown(edges[EDGE_OF[side]]))} {unitLabel(unit)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <Button onClick={() => setCrop({ ...crop, cx: 0.5, cy: 0.5 })}>{tx('panels.centrar_la_foto')}</Button>
+          </>
+        )}
         <p className="note">
           {loss < 0.01 ? tx('panels.la_foto_entra_completa') : tx('panels.queda_fuera_de_la', { v1: Math.round(loss * 100) })}{' '}{tx('panels.arrastra_la_imagen_para')}</p>
         {cut.length > 0 && <p className="note warn">{tx('panels.este_encuadre_corta')}{' '}{cut.join(', ').toLowerCase()}{tx('panels.si_no_es_proposito')}</p>}
@@ -187,6 +224,16 @@ export function CuadrosPanel() {
             <span className="chips-note">{tx('panels.cierran_exacto')}</span>
           </div>
         )}
+        <div className="dims">
+          <NumberField
+            label={tx('panels.medida_exacta')}
+            value={Number(shown(grid.cell))}
+            min={0.5}
+            max={Number(shown(Math.min(canvas.w, canvas.h)))}
+            onCommit={(v) => setCell(convertUnit(v, canvas.unit, 'cm'))}
+          />
+          <span className="dims-value">{u}</span>
+        </div>
         <Slider
           label={tx('panels.por_numero_de_cuadros')}
           value={Math.round(canvas.w / grid.cell)}
@@ -213,6 +260,7 @@ export function CuadrosPanel() {
             onChange={(c) => set({ grid: { ...grid, origin: c ? 'center' : 'corner' }, done: [], focus: null })}
           />
           <Toggle label={tx('panels.rombos')} checked={grid.rhombus} onChange={(rhombus) => set({ grid: { ...grid, rhombus } })} />
+          <Toggle label={tx('panels.regla')} checked={grid.ruler !== false} onChange={(ruler) => set({ grid: { ...grid, ruler } })} />
         </div>
         <Slider label={tx('panels.fuerza')} value={grid.opacity} min={0.2} max={1} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(opacity) => set({ grid: { ...grid, opacity } })} />
       </Section>
@@ -404,6 +452,7 @@ export function ValoresPanel() {
   );
 }
 
+const EDGE_OF = { arriba: 'top', abajo: 'bottom', izquierda: 'left', derecha: 'right' } as const;
 const SIDE_KEY = { arriba: 'panels.lado_arriba', abajo: 'panels.lado_abajo', izquierda: 'panels.lado_izquierda', derecha: 'panels.lado_derecha' } as const;
 
 function summary(faces: number, others: number): string {

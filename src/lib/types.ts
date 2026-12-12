@@ -34,6 +34,8 @@ export interface GridOptions {
   visible: boolean;
   opacity: number;
   rhombus: boolean;
+  /** Regla en cm por fuera del lienzo, como la de Word. */
+  ruler?: boolean;
 }
 
 /** Resultado del análisis tonal de un encuadre. */
